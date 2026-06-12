@@ -3,15 +3,16 @@ module.exports = {
   testAppFolder: "android/app",
   configurations: {
     android: {
-      name: "android",
+      name: "android-emulator",
       type: "android.apk",
       binaryPath: "android/app/build/outputs/apk/debug/app-debug.apk",
       build:
-        "export JAVA_HOME=$JAVA_HOME && cd android && ./gradlew assembleDebug -x lint --info && cd ..",
+        "cd android && .\\gradlew.bat assembleDebug -x lint --info && cd ..",
       device: {
-        type: "connected",
+        type: "emulator",
         config: {
-          adbName: ".*36.*",
+          adbName: ".*Emulator.*",
+          useAdbArgs: "-e",
         },
       },
     },
@@ -21,9 +22,9 @@ module.exports = {
     runnerConfig: "detox/runners/jest/runner.js",
     config: {
       android: {
-        type: "connected.device",
+        type: "emulator",
         deviceProperties: {
-          adbName: ".*36.*",
+          adbName: ".*Emulator.*",
         },
       },
     },

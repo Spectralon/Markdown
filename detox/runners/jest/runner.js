@@ -1,24 +1,24 @@
 const Detox = require("detox");
-const jestAdapter = require("detox/runners/jest/adapters/main.mjs");
-const util = require("util");
 
 jest.setTimeout(120000);
 expect.addSnapshotSerializer(require("detox/build/utils/index.js"));
 
 beforeAll(async () => {
+  await Detox.initModule();
   await Detox.runConfig();
-});
-
-afterAll(async () => {
-  await Detox.device.stopApp();
 });
 
 afterEach(async (test) => {
   if (test.result && test.result.status === "failed") {
-    await Detox.device.takeScreenshot("test-failed");
+    try {
+      await Detox.device.takeScreenshot("test-failed");
+    } catch {}
   }
 });
 
 afterAll(async () => {
-  Detox.cleanup();
+  try {
+    await Detox.device.stopApp();
+  } catch {}
+  await Detox.cleanup();
 });

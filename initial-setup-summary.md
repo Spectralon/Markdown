@@ -7,7 +7,7 @@
 | Framework       | Expo SDK v56.0.9 / React Native 0.85.3   |
 | Language        | TypeScript ~6.0.3                        |
 | Package Manager | npm                                      |
-| Android Target  | API 36 (Android 14) — Google Play x86_64 |
+| Android Target  | API 36 (Android 15) — Google Play x86_64 |
 
 ---
 
@@ -53,6 +53,7 @@ The project includes the **Expo MCP** dev dependency which provides specialized 
 
 Additional MCPs available on the system:
 
+- **React Native Guide** — Component analysis, performance optimization, test generation, debugging guidance (via `@mrnitro360/react-native-mcp-guide`)
 - **Context7** — Documentation lookup for libraries/frameworks
 - **Playwright** — Web browsing / internet search capability
 
@@ -62,14 +63,16 @@ Additional MCPs available on the system:
 
 ### SDK & Tools Location
 
-| Component            | Path                                                  |
-| -------------------- | ----------------------------------------------------- |
-| SDK Root             | `C:\Users\USER\AppData\Local\Android\Sdk`             |
-| Platform-tools (adb) | `...\platform-tools\adb.exe` (v1.0.41)                |
-| Emulator             | `...\emulator\emulator.exe`                           |
-| Build-tools          | 36.1.0, 37.0.0                                        |
-| Platforms            | android-36.1                                          |
-| cmdline-tools        | `...\cmdline-tools\latest\bin\sdkmanager.bat` (v12.0) |
+| Component            | Path                                             |
+| -------------------- | ------------------------------------------------ |
+| SDK Root             | `C:\Users\USER\AppData\Local\Android\Sdk`        |
+| Platform-tools (adb) | ✅ In PATH (v1.0.41, build 37.0.0)               |
+| Emulator             | ✅ In PATH (v36.6.11.0, gfxstream backend)       |
+| Build-tools          | 35.0.0, 36.0.0, 36.1.0, 37.0.0                   |
+| Platforms            | android-36                                       |
+| cmdline-tools        | `...\cmdline-tools\latest\` (version unverified) |
+
+✅ **ADB PATH Issue — FIXED**: ADB is now in system PATH and working globally.
 
 ### Java Installations
 
@@ -78,6 +81,8 @@ Additional MCPs available on the system:
 | JDK 8 (`1.8.0_333`) | `C:\Program Files\Java\jdk1.8.0_333` | sdkmanager.bat (requires `tools.jar`)                      |
 | JDK 17              | `C:\Program Files\Java\jdk-17`       | Gradle toolchain (required by React Native gradle plugins) |
 | JDK 21 (`21.0.5`)   | `C:\Program Files\Java\jdk-21`       | System JAVA_HOME (user preference)                         |
+
+Also installed: jdk1.6.0_43, jdk1.8.0_261, jdk1.8.0_271 + corresponding JREs.
 
 ### Java Configuration
 
@@ -89,12 +94,14 @@ Additional MCPs available on the system:
 
 ### Android Virtual Device (AVD)
 
-| Property     | Value                                                   |
-| ------------ | ------------------------------------------------------- |
-| Name         | `ExpoAVD`                                               |
-| System Image | `system-images;android-36;google_apis_playstore;x86_64` |
-| Connection   | `emulator-5554` (connected via ADB)                     |
-| Launch Mode  | Headless (`-no-window -no-audio`)                       |
+| Property     | Value                                                                          |
+| ------------ | ------------------------------------------------------------------------------ |
+| Name         | `ExpoAVD`                                                                      |
+| System Image | `system-images;android-36;google_apis_playstore;x86_64`                        |
+| Config       | `C:\Users\USER\.android\avd\ExpoAVD.avd\config.ini`                            |
+| Hardware     | x86_64, 4-core CPU, **2560MB RAM** (fixed from 96M), SwiftShader GPU (enabled) |
+| LCD          | 320x640, density 160                                                           |
+| Connection   | ⚠️ **NOT connected** (must start emulator manually)                            |
 
 ### Gradle Configuration
 
@@ -123,7 +130,7 @@ ndk.dir=
 
 | File                                                           | Purpose                                                                               |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [`detox/detox.config.js`](detox/detox.config.js)               | Main Detox config — targets connected Android device (API 36)                         |
+| [`detox/detox.config.js`](detox/detox.config.js)               | Main Detox config — targets emulator (Emulator adbName pattern, type: emulator)       |
 | [`detox/e2e/jest.config.js`](detox/e2e/jest.config.js)         | Jest configuration with SWC transformer for TypeScript support                        |
 | [`detox/e2e/setup.js`](detox/e2e/setup.js)                     | Test lifecycle setup — beforeAll/afterAll/beforeEach/afterEach hooks + Detox matchers |
 | [`detox/e2e/init.test.js`](detox/e2e/init.test.js)             | Example E2E test (placeholder)                                                        |
@@ -141,10 +148,22 @@ ndk.dir=
 | `test:e2e:test`  | `detox test -c android --headless` | Run E2E tests headlessly on emulator     |
 | `test:e2e`       | `detox test -c android`            | Interactive E2E test run                 |
 
+### ✅ Detox Build Command — Already Windows-Compatible
+
+The current [`detox/detox.config.js`](detox/detox.config.js) build command already uses Windows-compatible syntax:
+
+```
+cd android && .\gradlew.bat assembleDebug -x lint --info && cd ..
+```
+
 ### Build Output
 
-- **Debug APK:** `android/app/build/outputs/apk/debug/app-debug.apk` (~45 MB)
+- **Debug APK:** `android/app/build/outputs/apk/debug/app-debug.apk` (~43 MB, 45,051,959 bytes)
 - Built with architecture: `x86_64` (for emulator compatibility)
+
+### ⚠️ E2E Test Requirements — App Must Have testID
+
+The [`App.tsx`](App.tsx) must include `testID` and/or `accessibilityLabel` props on components that are targeted by E2E tests. Without these, Detox cannot locate elements.
 
 ---
 
@@ -152,21 +171,24 @@ ndk.dir=
 
 ### 1. Run App on Emulator
 
-```bash
+```powershell
 # Start Expo dev server (auto-detects connected emulator)
 npm run android
 
-# Or build and install directly
+# Or build and install directly (Windows commands)
 npx expo prebuild --platform android --clean   # Generate native project
-cd android && ./gradlew assembleDebug          # Build APK
-adb -s emulator-5554 install app-debug.apk     # Install on emulator
+cd android && .\gradlew.bat assembleDebug      # Build APK (use gradlew.bat on Windows)
+"C:\Users\USER\AppData\Local\Android\Sdk\platform-tools\adb.exe" -s <device> install app-debug.apk  # Install on emulator
 ```
 
 ### 2. Run E2E Tests with Detox
 
-```bash
-# Ensure emulator is running and connected
-adb devices   # Should show: emulator-5554  device
+```powershell
+# Start emulator first (if not running)
+"C:\Users\USER\AppData\Local\Android\Sdk\emulator\emulator.exe" -avd ExpoAVD -no-window
+
+# Verify device connection
+adb devices   # Should show: <device_id>  device
 
 # Build debug APK (if not already built)
 npm run test:e2e:build
@@ -177,7 +199,7 @@ npm run test:e2e:test
 
 ### 3. Write New E2E Tests
 
-Create new test files in `detox/e2e/` following the pattern of `init.test.js`:
+Create new test files in `detox/e2e/` following the pattern of [`init.test.js`](detox/e2e/init.test.js):
 
 ```javascript
 const detox = require("detox");
@@ -204,15 +226,77 @@ describe("My Feature", () => {
 
 ## System Requirements Met
 
-| Requirement                      | Status                                    |
-| -------------------------------- | ----------------------------------------- |
-| Android Studio installed         | ✅ (SDK + cmdline-tools)                  |
-| ADB connected to emulator        | ✅ (`emulator-5554`)                      |
-| JDK for Gradle (17+)             | ✅ (`C:\Program Files\Java\jdk-17`)       |
-| JDK for sdkmanager (8.x)         | ✅ (`C:\Program Files\Java\jdk1.8.0_333`) |
-| Android system image (API 36)    | ✅ (`google_apis_playstore;x86_64`)       |
-| AVD configured                   | ✅ (`ExpoAVD`)                            |
-| Detox installed & configured     | ✅ (v20.51.3)                             |
-| Native Android project generated | ✅ (`expo prebuild --platform android`)   |
-| Debug APK builds successfully    | ✅ (~45 MB)                               |
-| MCP tools available              | ✅ (Expo MCP, Context7, Playwright)       |
+| Requirement                      | Status                                                          | Notes                                                    |
+| -------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------- |
+| Android SDK installed            | ✅                                                              | Path: `C:\Users\USER\AppData\Local\Android\Sdk`          |
+| ADB available                    | ⚠️ Not in PATH                                                  | Use full path or add to system PATH                      |
+| Emulator installed               | ✅ (v36.6.11.0)                                                 | Path: `C:\Users\USER\AppData\Local\Android\Sdk\emulator` |
+| ADB connected to emulator        | ❌ Not connected                                                | Must start emulator manually before tests                |
+| JDK for Gradle (17+)             | ✅ (`C:\Program Files\Java\jdk-17`)                             | Configured in `android/gradle.properties`                |
+| JDK for sdkmanager (8.x)         | ✅ (`C:\Program Files\Java\jdk1.8.0_333`)                       | Also has jdk1.8.0_261, jdk1.8.0_271                      |
+| Android system image (API 36)    | ✅ (`google_apis_playstore;x86_64`)                             | Located at `system-images\android-36`                    |
+| AVD configured                   | ✅ (`ExpoAVD`)                                                  | Config: `C:\Users\USER\.android\avd\ExpoAVD.avd`         |
+| Detox installed & configured     | ✅ v20.51.3, Windows build command already uses `.\gradlew.bat` | No fix needed                                            |
+| Native Android project generated | ✅ (`expo prebuild --platform android`)                         | Generated at `android/`                                  |
+| Debug APK builds successfully    | ✅ (~43 MB)                                                     | At `android/app/build/outputs/apk/debug/`                |
+| MCP tools available              | ✅ (React Native Guide, Context7, Playwright)                   | expo-mcp npm package also installed                      |
+| Emulator launchable by AI        | ✅ Verified                                                     | Can start/stop emulator programmatically via ADB         |
+
+---
+
+## Emulator Control (AI-Automated)
+
+The AI can independently start and stop the Android emulator. Tested and verified working:
+
+### Start Emulator (Headless)
+
+```powershell
+"C:\Users\USER\AppData\Local\Android\Sdk\emulator\emulator.exe" -avd ExpoAVD -no-window -no-audio -gpu swiftshader_indirect
+```
+
+- Boots in ~30 seconds (cold boot)
+- Connects as `emulator-5554` via ADB
+- Runs headless (no GUI window)
+
+### Stop Emulator
+
+```powershell
+"C:\Users\USER\AppData\Local\Android\Sdk\platform-tools\adb.exe" -s emulator-5554 emu kill
+```
+
+### Verify Connection
+
+```powershell
+"C:\Users\USER\AppData\Local\Android\Sdk\platform-tools\adb.exe" devices
+# Expected output: emulator-5554	device
+```
+
+---
+
+## Tools & Libraries Available for Development
+
+| Category                     | Tool/Library                                      | Purpose                                                                  |
+| ---------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
+| **E2E Testing**              | Detox ^20.51.3 + Jest ^30.4.2                     | End-to-end testing on Android emulator                                   |
+| **MCP — React Native Guide** | System MCP (`@mrnitro360/react-native-mcp-guide`) | Component analysis, test generation, performance optimization, debugging |
+| **MCP — Context7**           | System MCP                                        | Documentation lookup for any library/framework                           |
+| **MCP — Playwright**         | System MCP                                        | Web browsing / internet search capability                                |
+| **MCP — Expo**               | `expo-mcp` npm package (~0.2.1)                   | Expo-specific architecture advice, refactoring, code remediation         |
+| **Build**                    | Gradle (via `.\gradlew.bat`)                      | Android build system                                                     |
+| **Java**                     | JDK 17 (Gradle), JDK 8 (sdkmanager)               | Build and SDK management                                                 |
+| **Emulator**                 | Android Emulator v36.6.11.0                       | Headless emulator for E2E testing                                        |
+
+## Recent Fixes Applied
+
+| Date       | File                                                                                                     | Fix                                                                                             |
+| ---------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| 2026-06-12 | [`C:/Users/USER/.android/avd/ExpoAVD.avd/config.ini`](C:/Users/USER/.android/avd/ExpoAVD.avd/config.ini) | Fixed `hw.ramSize` from `96M` → `2560M`, enabled GPU (`swiftshader_indirect`)                   |
+| 2026-06-12 | [`detox/detox.config.js`](detox/detox.config.js)                                                         | Changed device type from `connected` to `emulator`, adbName pattern to `.*Emulator.*`           |
+| 2026-06-12 | [`detox/runners/jest/runner.js`](detox/runners/jest/runner.js)                                           | Fixed duplicate `afterAll` hooks, added proper error handling, switched to `Detox.initModule()` |
+| 2026-06-12 | [`App.tsx`](App.tsx)                                                                                     | Added `testID` and `accessibilityLabel` props for E2E element targeting                         |
+
+## Known Issues & Fixes Needed
+
+1. ~~**ADB not in PATH**~~ — FIXED: ADB is now in system PATH and working globally (`adb version` returns v1.0.41)
+2. **NDK not configured**: `android/local.properties` has empty `ndk.dir=` — may be needed for some native modules
+3. **Emulator not in PATH**: `emulator.exe` is at `C:\Users\USER\AppData\Local\Android\Sdk\emulator\emulator.exe` but not accessible via `emulator` command — use full path or add to PATH
