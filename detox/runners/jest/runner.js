@@ -1,24 +1,26 @@
-const Detox = require("detox");
+const detox = require("detox");
+const config = require("../../.detoxrc.json");
 
-jest.setTimeout(120000);
+jest.setTimeout(300000);
 expect.addSnapshotSerializer(require("detox/build/utils/index.js"));
 
 beforeAll(async () => {
-  await Detox.initModule();
-  await Detox.runConfig();
+  await detox.init(config, { launchApp: false });
 });
 
-afterEach(async (test) => {
-  if (test.result && test.result.status === "failed") {
-    try {
-      await Detox.device.takeScreenshot("test-failed");
-    } catch {}
-  }
+beforeEach(async () => {
+  await detox.device.launchApp({ appName: "android.apk" });
+});
+
+afterEach(async () => {
+  try {
+    await detox.device.stopApp();
+  } catch {}
 });
 
 afterAll(async () => {
   try {
-    await Detox.device.stopApp();
+    await detox.device.stopApp();
   } catch {}
-  await Detox.cleanup();
+  await detox.cleanup();
 });

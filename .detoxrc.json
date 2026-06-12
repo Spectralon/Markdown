@@ -1,0 +1,30 @@
+{
+  "testAppFolder": "android/app",
+  "apps": {
+    "android.apk": {
+      "type": "android.apk",
+      "binaryPath": "android/app/build/outputs/apk/debug/app-debug.apk",
+      "build": "cd android && .\\gradlew.bat assembleDebug -x lint && cd .."
+    }
+  },
+  "devices": {
+    "attached": {
+      "type": "android.attached",
+      "adbName": "emulator-5554"
+    }
+  },
+  "configurations": {
+    "android": {
+      "device": "attached",
+      "app": "android.apk"
+    }
+  },
+  "artifacts": {
+    "plugins": {
+      "uiHierarchy": "{errorOnly,crash}",
+      "screenshot": "failures",
+      "video": "never",
+      "logcat": "failures"
+    }
+  }
+}

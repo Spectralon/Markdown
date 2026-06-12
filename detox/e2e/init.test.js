@@ -1,18 +1,29 @@
-const detox = require("detox");
-const config = require("../../detox.config.js");
-const adapter = require("detox/runners/jest/adapter");
-
-beforeAll(async () => {
-  await adapter.launchApp();
-});
-
-afterAll(async () => {
-  await adapter.clearWaits();
-  await detox.cleanup();
-});
+const { device, expect, element } = require("detox");
 
 describe("init", () => {
-  it("should launch app", async () => {
+  beforeAll(async () => {
+    await device.launchApp({ appName: "android.apk" });
+  });
+
+  afterEach(async () => {
+    try {
+      await device.stopApp();
+    } catch {}
+  });
+
+  afterAll(async () => {
+    try {
+      await device.stopApp();
+    } catch {}
+    await require("detox").cleanup();
+  });
+
+  it("should launch app and show root view", async () => {
     await expect(element(by.id("app-root"))).toBeVisible();
+  });
+
+  it("should show select file button", async () => {
+    await expect(element(by.id("app-select-file-btn"))).toBeVisible();
+    await expect(element(by.text("Select Markdown File"))).toBeVisible();
   });
 });
