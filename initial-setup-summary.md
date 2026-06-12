@@ -37,25 +37,29 @@
 
 ---
 
-## Available MCP Tools (via `expo-mcp`)
+## Available MCP Tools
 
-The project includes the **Expo MCP** dev dependency which provides specialized tools for development and testing:
+The project has the following MCP tools available on the system:
 
-| Tool Name                  | Description                                          |
-| -------------------------- | ---------------------------------------------------- |
-| `architecture_advice`      | Architecture guidance for Expo/React Native projects |
-| `refactor_component`       | Refactor React components                            |
-| `remediate_code`           | Fix code issues                                      |
-| `debug_issue`              | Debug problems in the codebase                       |
-| `generate_component_test`  | Generate component unit tests                        |
-| `analyze_testing_strategy` | Analyze and recommend testing strategies             |
-| `analyze_dependencies`     | Analyze project dependencies                         |
+| Tool Name                        | Description                                          | Source                 |
+| -------------------------------- | ---------------------------------------------------- | ---------------------- |
+| `architecture_advice`            | Architecture guidance for Expo/React Native projects | React Native Guide MCP |
+| `refactor_component`             | Refactor React components                            | React Native Guide MCP |
+| `remediate_code`                 | Fix code issues                                      | React Native Guide MCP |
+| `debug_issue`                    | Debug problems in the codebase                       | React Native Guide MCP |
+| `generate_component_test`        | Generate component unit tests                        | React Native Guide MCP |
+| `analyze_testing_strategy`       | Analyze and recommend testing strategies             | React Native Guide MCP |
+| `analyze_test_coverage`          | Analyze test coverage and identify gaps              | React Native Guide MCP |
+| `analyze_codebase_performance`   | Codebase performance analysis                        | React Native Guide MCP |
+| `analyze_codebase_comprehensive` | Comprehensive codebase analysis                      | React Native Guide MCP |
 
 Additional MCPs available on the system:
 
-- **React Native Guide** — Component analysis, performance optimization, test generation, debugging guidance (via `@mrnitro360/react-native-mcp-guide`)
-- **Context7** — Documentation lookup for libraries/frameworks
+- **React Native Guide** (`@mrnitro360/react-native-mcp-guide`) — Component analysis, performance optimization, test generation, debugging guidance
+- **Context7** — Documentation lookup for any library/framework (resolve-library-id + query-docs)
 - **Playwright** — Web browsing / internet search capability
+
+> Note: `expo-mcp` npm package (~0.2.1) is also installed as a devDependency but the primary MCP tools come from the system-level React Native Guide MCP.
 
 ---
 
@@ -63,24 +67,25 @@ Additional MCPs available on the system:
 
 ### SDK & Tools Location
 
-| Component            | Path                                             |
-| -------------------- | ------------------------------------------------ |
-| SDK Root             | `C:\Users\USER\AppData\Local\Android\Sdk`        |
-| Platform-tools (adb) | ✅ In PATH (v1.0.41, build 37.0.0)               |
-| Emulator             | ✅ In PATH (v36.6.11.0, gfxstream backend)       |
-| Build-tools          | 35.0.0, 36.0.0, 36.1.0, 37.0.0                   |
-| Platforms            | android-36                                       |
-| cmdline-tools        | `...\cmdline-tools\latest\` (version unverified) |
+| Component            | Path                                             | Status                            |
+| -------------------- | ------------------------------------------------ | --------------------------------- |
+| SDK Root             | `C:\Users\USER\AppData\Local\Android\Sdk`        | ✅                                |
+| Platform-tools (adb) | In PATH                                          | ✅ v1.0.41 (build 37.0.0)         |
+| Emulator             | In PATH                                          | ✅ v36.6.11.0 (gfxstream backend) |
+| Build-tools          | 35.0.0, 36.0.0, 36.1.0, 37.0.0                   | ✅                                |
+| Platforms            | android-36                                       | ✅                                |
+| cmdline-tools        | `...\cmdline-tools\latest\`                      | ✅                                |
+| Gradle               | ❌ Not in PATH (use `.\gradlew.bat` per project) | —                                 |
 
-✅ **ADB PATH Issue — FIXED**: ADB is now in system PATH and working globally.
+✅ **All Android SDK tools (ADB, Emulator) are in system PATH and working globally.**
 
 ### Java Installations
 
-| Version             | Path                                 | Used For                                                   |
-| ------------------- | ------------------------------------ | ---------------------------------------------------------- |
-| JDK 8 (`1.8.0_333`) | `C:\Program Files\Java\jdk1.8.0_333` | sdkmanager.bat (requires `tools.jar`)                      |
-| JDK 17              | `C:\Program Files\Java\jdk-17`       | Gradle toolchain (required by React Native gradle plugins) |
-| JDK 21 (`21.0.5`)   | `C:\Program Files\Java\jdk-21`       | System JAVA_HOME (user preference)                         |
+| Version             | Path                                 | Used For                                       |
+| ------------------- | ------------------------------------ | ---------------------------------------------- |
+| JDK 8 (`1.8.0_333`) | `C:\Program Files\Java\jdk1.8.0_333` | sdkmanager.bat (requires `tools.jar`)          |
+| JDK 17              | `C:\Program Files\Java\jdk-17`       | Gradle toolchain (`android/gradle.properties`) |
+| JDK 21 (`21.0.5`)   | `C:\Program Files\Java\jdk-21`       | Default system Java (`java -version`)          |
 
 Also installed: jdk1.6.0_43, jdk1.8.0_261, jdk1.8.0_271 + corresponding JREs.
 
@@ -94,14 +99,15 @@ Also installed: jdk1.6.0_43, jdk1.8.0_261, jdk1.8.0_271 + corresponding JREs.
 
 ### Android Virtual Device (AVD)
 
-| Property     | Value                                                                          |
-| ------------ | ------------------------------------------------------------------------------ |
-| Name         | `ExpoAVD`                                                                      |
-| System Image | `system-images;android-36;google_apis_playstore;x86_64`                        |
-| Config       | `C:\Users\USER\.android\avd\ExpoAVD.avd\config.ini`                            |
-| Hardware     | x86_64, 4-core CPU, **2560MB RAM** (fixed from 96M), SwiftShader GPU (enabled) |
-| LCD          | 320x640, density 160                                                           |
-| Connection   | ⚠️ **NOT connected** (must start emulator manually)                            |
+| Property     | Value                                                         |
+| ------------ | ------------------------------------------------------------- |
+| Name         | `ExpoAVD`                                                     |
+| System Image | `system-images;android-36;google_apis_playstore;x86_64`       |
+| Config       | `C:\Users\USER\.android\avd\ExpoAVD.avd\config.ini`           |
+| Hardware     | x86_64, 4-core CPU, **2560MB RAM**, SwiftShader GPU (enabled) |
+| LCD          | 320x640, density 160                                          |
+
+> Note: Emulator must be started manually before E2E tests. When running, it connects as `emulator-5554` via ADB.
 
 ### Gradle Configuration
 
@@ -158,7 +164,7 @@ cd android && .\gradlew.bat assembleDebug -x lint --info && cd ..
 
 ### Build Output
 
-- **Debug APK:** `android/app/build/outputs/apk/debug/app-debug.apk` (~43 MB, 45,051,959 bytes)
+- **Debug APK:** `android/app/build/outputs/apk/debug/app-debug.apk` (~45 MB, 45,051,959 bytes)
 - Built with architecture: `x86_64` (for emulator compatibility)
 
 ### ⚠️ E2E Test Requirements — App Must Have testID
@@ -178,17 +184,17 @@ npm run android
 # Or build and install directly (Windows commands)
 npx expo prebuild --platform android --clean   # Generate native project
 cd android && .\gradlew.bat assembleDebug      # Build APK (use gradlew.bat on Windows)
-"C:\Users\USER\AppData\Local\Android\Sdk\platform-tools\adb.exe" -s <device> install app-debug.apk  # Install on emulator
+adb -s <device> install app-debug.apk  # Install on emulator
 ```
 
 ### 2. Run E2E Tests with Detox
 
 ```powershell
-# Start emulator first (if not running)
-"C:\Users\USER\AppData\Local\Android\Sdk\emulator\emulator.exe" -avd ExpoAVD -no-window
+# Start emulator first (if not running) — now in PATH
+emulator -avd ExpoAVD -no-window -no-audio -gpu swiftshader_indirect
 
 # Verify device connection
-adb devices   # Should show: <device_id>  device
+adb devices   # Should show: emulator-5554  device
 
 # Build debug APK (if not already built)
 npm run test:e2e:build
@@ -226,32 +232,34 @@ describe("My Feature", () => {
 
 ## System Requirements Met
 
-| Requirement                      | Status                                                          | Notes                                                    |
-| -------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------- |
-| Android SDK installed            | ✅                                                              | Path: `C:\Users\USER\AppData\Local\Android\Sdk`          |
-| ADB available                    | ⚠️ Not in PATH                                                  | Use full path or add to system PATH                      |
-| Emulator installed               | ✅ (v36.6.11.0)                                                 | Path: `C:\Users\USER\AppData\Local\Android\Sdk\emulator` |
-| ADB connected to emulator        | ❌ Not connected                                                | Must start emulator manually before tests                |
-| JDK for Gradle (17+)             | ✅ (`C:\Program Files\Java\jdk-17`)                             | Configured in `android/gradle.properties`                |
-| JDK for sdkmanager (8.x)         | ✅ (`C:\Program Files\Java\jdk1.8.0_333`)                       | Also has jdk1.8.0_261, jdk1.8.0_271                      |
-| Android system image (API 36)    | ✅ (`google_apis_playstore;x86_64`)                             | Located at `system-images\android-36`                    |
-| AVD configured                   | ✅ (`ExpoAVD`)                                                  | Config: `C:\Users\USER\.android\avd\ExpoAVD.avd`         |
-| Detox installed & configured     | ✅ v20.51.3, Windows build command already uses `.\gradlew.bat` | No fix needed                                            |
-| Native Android project generated | ✅ (`expo prebuild --platform android`)                         | Generated at `android/`                                  |
-| Debug APK builds successfully    | ✅ (~43 MB)                                                     | At `android/app/build/outputs/apk/debug/`                |
-| MCP tools available              | ✅ (React Native Guide, Context7, Playwright)                   | expo-mcp npm package also installed                      |
-| Emulator launchable by AI        | ✅ Verified                                                     | Can start/stop emulator programmatically via ADB         |
+| Requirement                      | Status               | Notes                                                               |
+| -------------------------------- | -------------------- | ------------------------------------------------------------------- |
+| Android SDK installed            | ✅                   | Path: `C:\Users\USER\AppData\Local\Android\Sdk`                     |
+| ADB in PATH                      | ✅                   | v1.0.41 (build 37.0.0), verified via `where adb`                    |
+| Emulator in PATH                 | ✅                   | v36.6.11.0, verified via `where emulator`                           |
+| ADB connected to emulator        | ⚠️                   | Must start emulator manually before tests                           |
+| JDK for Gradle (17+)             | ✅                   | Configured in `android/gradle.properties`                           |
+| Default system Java              | ✅ JDK 21 (`21.0.5`) | Confirmed via `java -version`                                       |
+| JDK for sdkmanager (8.x)         | ✅                   | `C:\Program Files\Java\jdk1.8.0_333`                                |
+| Android system image (API 36)    | ✅                   | `google_apis_playstore;x86_64` at `system-images\android-36`        |
+| AVD configured                   | ✅                   | `ExpoAVD` at `C:\Users\USER\.android\avd\ExpoAVD.avd`               |
+| Detox installed & configured     | ✅                   | v20.51.3, Windows build command uses `.\gradlew.bat`                |
+| Native Android project generated | ✅                   | Generated at `android/`                                             |
+| Debug APK builds successfully    | ✅                   | ~45 MB (45,051,959 bytes) at `android/app/build/outputs/apk/debug/` |
+| MCP tools available              | ✅                   | React Native Guide, Context7, Playwright                            |
 
 ---
 
 ## Emulator Control (AI-Automated)
 
-The AI can independently start and stop the Android emulator. Tested and verified working:
+The AI can independently start and stop the Android emulator. Both full paths and PATH commands work:
 
 ### Start Emulator (Headless)
 
 ```powershell
-"C:\Users\USER\AppData\Local\Android\Sdk\emulator\emulator.exe" -avd ExpoAVD -no-window -no-audio -gpu swiftshader_indirect
+# Using PATH (simpler):
+emulator -avd ExpoAVD -no-window -no-audio -gpu swiftshader_indirect
+# Or using full path: "C:\Users\USER\AppData\Local\Android\Sdk\emulator\emulator.exe" -avd ExpoAVD -no-window -no-audio -gpu swiftshader_indirect
 ```
 
 - Boots in ~30 seconds (cold boot)
@@ -261,13 +269,14 @@ The AI can independently start and stop the Android emulator. Tested and verifie
 ### Stop Emulator
 
 ```powershell
-"C:\Users\USER\AppData\Local\Android\Sdk\platform-tools\adb.exe" -s emulator-5554 emu kill
+adb -s emulator-5554 emu kill
+# Or full path: "C:\Users\USER\AppData\Local\Android\Sdk\platform-tools\adb.exe" -s emulator-5554 emu kill
 ```
 
 ### Verify Connection
 
 ```powershell
-"C:\Users\USER\AppData\Local\Android\Sdk\platform-tools\adb.exe" devices
+adb devices
 # Expected output: emulator-5554	device
 ```
 
@@ -297,6 +306,6 @@ The AI can independently start and stop the Android emulator. Tested and verifie
 
 ## Known Issues & Fixes Needed
 
-1. ~~**ADB not in PATH**~~ — FIXED: ADB is now in system PATH and working globally (`adb version` returns v1.0.41)
-2. **NDK not configured**: `android/local.properties` has empty `ndk.dir=` — may be needed for some native modules
-3. **Emulator not in PATH**: `emulator.exe` is at `C:\Users\USER\AppData\Local\Android\Sdk\emulator\emulator.exe` but not accessible via `emulator` command — use full path or add to PATH
+1. ~~**ADB not in PATH**~~ — FIXED: ADB is in system PATH (`adb version` → v1.0.41)
+2. ~~**Emulator not in PATH**~~ — FIXED: Emulator is in system PATH (`where emulator` resolves correctly)
+3. **NDK not configured**: `android/local.properties` has empty `ndk.dir=` — may be needed for some native modules
