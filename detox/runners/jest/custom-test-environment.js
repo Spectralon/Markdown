@@ -1,60 +1,42 @@
 const path = require("path");
-
 const resolveFrom = require("resolve-from");
 const maybeNodeEnvironment = require(
   resolveFrom(process.cwd(), "jest-environment-node"),
 );
 const NodeEnvironment = maybeNodeEnvironment.default || maybeNodeEnvironment;
 
-// Use Detox's built-in listeners from node_modules/detox
-const {
-  DetoxCoreListener,
-  DetoxInitErrorListener,
-  DetoxPlatformFilterListener,
-  REPLListener,
-  SpecReporter,
-  WorkerAssignReporter,
-} = require("detox/runners/jest/testEnvironment/listeners");
-
 class CustomDetoxEnvironment extends NodeEnvironment {
   constructor(config, context) {
     super(config, context);
-
     this.testPath = path.relative(process.cwd(), context.testPath);
-    this.testEventListeners = [];
-
-    // Register Detox listeners - pass `this` (the env) as `{ env }` to each listener constructor
-    const listenerContext = { env: this };
-    for (const [name, Listener] of Object.entries({
-      DetoxCoreListener,
-      DetoxInitErrorListener,
-      DetoxPlatformFilterListener,
-      REPLListener,
-      SpecReporter,
-      WorkerAssignReporter,
-    })) {
-      this.testEventListeners.push(new Listener(listenerContext));
-    }
-
-    // Bind handleTestEvent after super() completes
+    this._detoxInitialized = false;
     this.handleTestEvent = this.handleTestEvent.bind(this);
   }
 
   async setup() {
     await super.setup();
 
-    // CRITICAL: Initialize detox worker in THIS global context BEFORE anything else
-    // This sets up global['__detox__'] which makes the detox module return the initialized instance
     const detoxInternals = require("detox/internals");
-    await detoxInternals.init({
-      global: this.global,
-      workerId: process.env.JEST_WORKER_ID,
-    });
+    const workerId = process.env.JEST_WORKER_ID || "1";
 
-    // After init, get the initialized detox instance - it will now use global['__detox__']
+    // Check if detox was already initialized by globalSetup
+    if (detoxInternals.getStatus() === "inactive") {
+      await detoxInternals.init({
+        global: this.global,
+        workerId: workerId,
+      });
+    } else {
+      // Detox was already initialized by globalSetup, just install worker
+      await detoxInternals.installWorker({
+        global: this.global,
+        workerId: workerId,
+      });
+    }
+
+    this._detoxInitialized = true;
+
+    // Expose globals on the Jest VM context's global object
     const detox = require("detox");
-
-    // Expose all Detox globals to this.global (Jest's test scope)
     this.global.device = detox.device;
     this.global.element = detox.element;
     this.global.by = detox.by;
@@ -63,52 +45,36 @@ class CustomDetoxEnvironment extends NodeEnvironment {
     this.global.REPL = detox.REPL;
     this.global.detox = detox;
 
-    // Also set on globalThis for Node-level access (Detox internals may reference these)
-    const realGlobal = globalThis;
-    realGlobal.device = detox.device;
-    realGlobal.element = detox.element;
-    realGlobal.by = detox.by;
-    realGlobal.waitFor = detox.waitFor;
-    realGlobal.pilot = detox.pilot;
-    realGlobal.REPL = detox.REPL;
-    realGlobal.detox = detox;
-
     // Add matchers to expect
     try {
       const addMatchers = require("detox/build/utils/add-matchers");
       if (typeof addMatchers === "function") {
         addMatchers(this.global.expect);
       }
-    } catch (e) {
-      // Matchers might already be added by DetoxCoreListener.setup()
-    }
-
-    // Store reference for teardown
-    this._detox = detox;
+    } catch (e) {}
   }
 
   async teardown() {
-    try {
-      if (this._detox) {
-        const detoxInternals = require("detox/internals");
-        await detoxInternals.cleanup();
-      }
-    } finally {
-      // Call super.teardown last to ensure proper cleanup order
-      await super.teardown();
+    // Clear detox globals first to prevent funpermaproxy from accessing worker during Jest cleanup
+    if (this._detoxInitialized) {
+      const detox = require("detox");
+      this.global.device = undefined;
+      this.global.element = undefined;
+      this.global.by = undefined;
+      this.global.waitFor = undefined;
+      this.global.pilot = undefined;
+      this.global.REPL = undefined;
+      this.global.detox = undefined;
+
+      try {
+        await detox.cleanup();
+      } catch (e) {}
     }
+
+    await super.teardown();
   }
 
-  handleTestEvent(event, state) {
-    return Promise.all(
-      this.testEventListeners.map((listener) => {
-        const fn = listener[event.name];
-        if (fn) {
-          return fn.call(listener, event, state);
-        }
-      }),
-    );
-  }
+  handleTestEvent(event, state) {}
 }
 
 module.exports = CustomDetoxEnvironment;

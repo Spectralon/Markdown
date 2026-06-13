@@ -1,23 +1,16 @@
-// This file runs in the Jest VM context after environment setup() completes.
-// The detox worker is already initialized by custom-test-environment.js,
-// so we just need to set up test-level hooks.
+// This file runs BEFORE the test environment setup (because it's in setupFiles).
+// It initializes detox so that detox.config is available when DetoxCircusEnvironment constructor runs.
 
-beforeEach(async () => {
-  await device.launchApp({ appName: "android.apk" });
-});
+const path = require("path");
+const detoxInternals = require("detox/internals");
 
-afterEach(async () => {
-  try {
-    await device.stopApp();
-  } catch (e) {
-    // ignore
-  }
-});
+async function init() {
+  const workerId = process.env.JEST_WORKER_ID || "w0";
 
-afterAll(async () => {
-  try {
-    await device.stopApp();
-  } catch (e) {
-    // ignore
-  }
-});
+  await detoxInternals.init({
+    global: global,
+    workerId: workerId,
+  });
+}
+
+init();
