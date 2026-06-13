@@ -4,7 +4,7 @@
     "android.apk": {
       "type": "android.apk",
       "binaryPath": "android/app/build/outputs/apk/debug/app-debug.apk",
-      "build": "cd android && .\\gradlew.bat assembleDebug -x lint && cd .."
+      "build": "cd android && .\\gradlew.bat assembleDebug assembleDebugAndroidTest -x lint -x test && cd .."
     }
   },
   "devices": {
