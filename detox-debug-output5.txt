@@ -1,0 +1,18 @@
+﻿node.exe : FAIL detox/e2e/init.test.js
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Users\USER\AppData\Roaming\n ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (FAIL detox/e2e/init.test.js:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  ● Test suite failed to run
+
+    TypeError: Cannot read properties of undefined (reading 'jest')
+
+      at new DetoxCircusEnvironment (../node_modules/detox/runners/jest/testEnvironment/index.js:50:49)
+
+Test Suites: 1 failed, 1 total
+Tests:       0 total
+Snapshots:   0 total
+Time:        0.185 s
+Ran all test suites matching detox/e2e/init.test.js.

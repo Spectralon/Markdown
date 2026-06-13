@@ -23,6 +23,7 @@ module.exports = {
         type: "emulator",
         deviceProperties: {
           adbName: "emulator-5554",
+          avdName: "ExpoAVD",
         },
       },
     },

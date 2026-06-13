@@ -10,13 +10,32 @@
   "devices": {
     "attached": {
       "type": "android.attached",
-      "adbName": "emulator-5554"
+      "config": {
+        "adbName": "emulator-5554"
+      }
     }
   },
   "configurations": {
     "android": {
-      "device": "attached",
+      "device": {
+        "type": "android.attached",
+        "config": {
+          "adbName": "emulator-5554"
+        }
+      },
       "app": "android.apk"
+    }
+  },
+  "testSettings": {
+    "id": "detox-android",
+    "runnerConfig": "detox/runners/jest/runner.js",
+    "config": {
+      "device": {
+        "type": "android.attached",
+        "config": {
+          "adbName": "emulator-5554"
+        }
+      }
     }
   },
   "artifacts": {

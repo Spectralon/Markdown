@@ -6,7 +6,7 @@ module.exports = {
   workerThreads: false,
   injectGlobals: true,
   detectOpenHandles: false,
-  testEnvironment: "detox/runners/jest/testEnvironment",
+  testEnvironment: "<rootDir>/runners/jest/custom-test-environment.js",
   setupFilesAfterEnv: ["<rootDir>/e2e/setup.js"],
   verbose: true,
 };

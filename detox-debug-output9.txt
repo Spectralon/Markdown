@@ -1,0 +1,70 @@
+﻿node.exe : 21:52:07.809 detox[33988] i init.test.js is assigned to AttachedDevice:null
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Users\USER\AppData\Roaming\n ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (21:52:07.809 de...chedDevice:null:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+21:52:07.816 detox[33988] i init: should launch app and show root view
+21:52:07.817 detox[33988] i init: should launch app and show root view [FAIL]
+21:52:07.818 detox[33988] i init: should initialize device properly
+21:52:07.818 detox[33988] i init: should initialize device properly [FAIL]
+
+21:52:07.847 detox[33988] i Teardown error: Detox worker instance has not been installed in this context (DetoxPrimaryC
+ontext).
+
+HINT: If you are using Detox with Jest according to the latest guide, please report this issue on our GitHub tracker:
+https://github.com/wix/Detox/issues
+Otherwise, make sure you call detox.installWorker() beforehand.
+FAIL detox/e2e/init.test.js
+  ● init › should launch app and show root view
+
+    TypeError: Cannot read properties of undefined (reading 'init')
+
+    [0m [90m 1 |[39m describe([32m"init"[39m[33m,[39m () [33m=>[39m {
+     [90m 2 |[39m   beforeAll([36masync[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 3 |[39m     [36mawait[39m detox[33m.[39mworker[33m.[39minit()[33m;[39m
+     [90m   |[39m                        [31m[1m^[22m[39m
+     [90m 4 |[39m     [36mawait[39m device[33m.[39mlaunchApp({ appName[33m:[39m [32m"android.apk"[39m })[33m
+;[39m
+     [90m 5 |[39m   })[33m;[39m
+     [90m 6 |[39m[0m
+
+      at Object.init (e2e/init.test.js:3:24)
+
+  ● init › should initialize device properly
+
+    TypeError: Cannot read properties of undefined (reading 'init')
+
+    [0m [90m 1 |[39m describe([32m"init"[39m[33m,[39m () [33m=>[39m {
+     [90m 2 |[39m   beforeAll([36masync[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 3 |[39m     [36mawait[39m detox[33m.[39mworker[33m.[39minit()[33m;[39m
+     [90m   |[39m                        [31m[1m^[22m[39m
+     [90m 4 |[39m     [36mawait[39m device[33m.[39mlaunchApp({ appName[33m:[39m [32m"android.apk"[39m })[33m
+;[39m
+     [90m 5 |[39m   })[33m;[39m
+     [90m 6 |[39m[0m
+
+      at Object.init (e2e/init.test.js:3:24)
+
+
+  ● Test suite failed to run
+
+    TypeError: Cannot read properties of undefined (reading 'cleanup')
+
+    [0m [90m 15 |[39m       [36mawait[39m device[33m.[39mstopApp()[33m;[39m
+     [90m 16 |[39m     } [36mcatch[39m {}
+    [31m[1m>[22m[39m[90m 17 |[39m     [36mawait[39m detox[33m.[39mworker[33m.[39mcleanup()[33m;[39m
+     [90m    |[39m                        [31m[1m^[22m[39m
+     [90m 18 |[39m   })[33m;[39m
+     [90m 19 |[39m
+     [90m 20 |[39m   it([32m"should launch app and show root view"[39m[33m,[39m [36masync[39m () [33m=>[39m {
+[0m
+
+      at Object.cleanup (e2e/init.test.js:17:24)
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 2 total
+Snapshots:   0 total
+Time:        3.279 s
+Ran all test suites matching detox/e2e/init.test.js.
