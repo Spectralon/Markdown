@@ -1,0 +1,49 @@
+{
+  "testAppFolder": "android/app",
+  "apps": {
+    "android.apk": {
+      "type": "android.apk",
+      "binaryPath": "android/app/build/outputs/apk/debug/app-debug.apk",
+      "build": "cd android && .\\gradlew.bat assembleDebug assembleDebugAndroidTest -x lint -x test && cd .."
+    }
+  },
+  "devices": {
+    "attached": {
+      "type": "android.attached",
+      "config": {
+        "adbName": "emulator-5554"
+      }
+    }
+  },
+  "configurations": {
+    "android": {
+      "device": {
+        "type": "android.attached",
+        "config": {
+          "adbName": "emulator-5554"
+        }
+      },
+      "app": "android.apk"
+    }
+  },
+  "testSettings": {
+    "id": "detox-android",
+    "runnerConfig": "detox/runners/jest/runner.js",
+    "config": {
+      "device": {
+        "type": "android.attached",
+        "config": {
+          "adbName": "emulator-5554"
+        }
+      }
+    }
+  },
+  "artifacts": {
+    "plugins": {
+      "uiHierarchy": "{errorOnly,crash}",
+      "screenshot": "failures",
+      "video": "never",
+      "logcat": "failures"
+    }
+  }
+}

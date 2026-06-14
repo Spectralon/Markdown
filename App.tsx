@@ -1,20 +1,145 @@
-import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useEffect } from 'react';
+import {
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text as RNText,
+  View as RNView,
+  useColorScheme,
+} from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as Linking from 'expo-linking';
+
+import { useMarkdownStore } from './store/markdownStore';
+import MarkdownViewer from './components/MarkdownViewer';
 
 export default function App() {
+  const isLoading = useMarkdownStore((s) => s.isLoading);
+  const error = useMarkdownStore((s) => s.error);
+  const content = useMarkdownStore((s) => s.content);
+  const loadFile = useMarkdownStore((s) => s.loadFile);
+
+  const colorScheme = useColorScheme();
+
+  // Handle cold start from file intent (user tapped a .md file)
+  useEffect(() => {
+    const handleDeepLink = async () => {
+      try {
+        const initialUrl = await Linking.getInitialURL();
+        if (initialUrl) {
+          const fileName = initialUrl.split('/').pop() || null;
+          await loadFile(initialUrl, fileName ?? undefined);
+          return;
+        }
+      } catch (e) {
+        console.error('Deep link error:', e);
+      }
+    };
+
+    handleDeepLink();
+  }, [loadFile]);
+
+  // Handle hot start (app already running, user opens another .md file)
+  useEffect(() => {
+    const subscription = Linking.addEventListener('url', async (event: { url: string }) => {
+      if (event.url) {
+        const fileName = event.url.split('/').pop() || null;
+        await loadFile(event.url, fileName ?? undefined);
+      }
+    });
+
+    return () => subscription.remove();
+  }, [loadFile]);
+
+  // Open file picker when user taps the app icon (no content loaded yet)
+  const handlePickFile = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+        type: ['text/markdown', 'text/x-markdown', 'text/*'],
+      });
+
+      if (result.canceled) {
+        return;
+      }
+
+      const asset = result.assets[0];
+      const uri = asset.uri;
+      const name = asset.name || null;
+
+      await loadFile(uri, name ?? undefined);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to pick file';
+      Alert.alert('Error', message);
+    }
+  };
+
+  // If content is loaded, show the markdown viewer
+  if (content) {
+    return <MarkdownViewer content={content} />;
+  }
+
+  const buttonStyle = [styles.button, { backgroundColor: '#007AFF' }];
+
+  // Show error if loading failed
+  if (error) {
+    return (
+      <RNView testID="app-error" style={[styles.container, { backgroundColor: colorScheme === 'dark' ? '#0d1117' : '#fff' }]}>
+        <RNView style={styles.errorContainer}>
+          <RNText style={styles.errorTitle}>Error</RNText>
+          <RNText style={styles.errorMessage}>{error}</RNText>
+          <Pressable testID="app-pick-file-btn" style={buttonStyle} onPress={handlePickFile}>
+            <RNText style={styles.buttonText}>Pick a file</RNText>
+          </Pressable>
+        </RNView>
+      </RNView>
+    );
+  }
+
+  // Default: show file picker button
   return (
-    <View testID="app-root" accessibilityLabel="app-root" style={styles.container}>
-      <Text testID="welcome-text" accessibilityLabel="Welcome text">Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <RNView
+      testID="app-root"
+      accessibilityLabel="app-root"
+      style={[styles.container, { backgroundColor: colorScheme === 'dark' ? '#0d1117' : '#fff' }]}
+    >
+      <Pressable testID="app-select-file-btn" style={buttonStyle} onPress={handlePickFile}>
+        <RNText style={styles.buttonText}>Select Markdown File</RNText>
+      </Pressable>
+    </RNView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  errorContainer: {
+    alignItems: 'center',
+    paddingHorizontal: 32,
+  },
+  errorTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#ff4444',
+    marginBottom: 8,
+  },
+  errorMessage: {
+    fontSize: 16,
+    color: '#666',
+    textAlign: 'center',
+    marginBottom: 24,
+  },
+  button: {
+    paddingHorizontal: 32,
+    paddingVertical: 16,
+    borderRadius: 12,
+  },
+  buttonText: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
   },
 });

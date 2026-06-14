@@ -1,23 +1,16 @@
-const detox = require("detox");
-const adapter = require("detox/runners/jest/adapter");
+// This file runs BEFORE the test environment setup (because it's in setupFiles).
+// It initializes detox so that detox.config is available when DetoxCircusEnvironment constructor runs.
 
-jest.setTimeout(300000);
-expect.addSnapshotSerializer(require("detox/build/utils/index.js"));
+const path = require("path");
+const detoxInternals = require("detox/internals");
 
-require("detox/add-matchers");
+async function init() {
+  const workerId = process.env.JEST_WORKER_ID || "w0";
 
-beforeAll(async () => {
-  await adapter.beforeAll();
-});
+  await detoxInternals.init({
+    global: global,
+    workerId: workerId,
+  });
+}
 
-beforeEach(async () => {
-  await adapter.beforeEach();
-});
-
-afterEach(async () => {
-  await adapter.afterEach();
-});
-
-afterAll(async () => {
-  await adapter.afterAll();
-});
+init();

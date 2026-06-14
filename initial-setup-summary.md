@@ -297,15 +297,55 @@ adb devices
 
 ## Recent Fixes Applied
 
-| Date       | File                                                                                                     | Fix                                                                                             |
-| ---------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 2026-06-12 | [`C:/Users/USER/.android/avd/ExpoAVD.avd/config.ini`](C:/Users/USER/.android/avd/ExpoAVD.avd/config.ini) | Fixed `hw.ramSize` from `96M` → `2560M`, enabled GPU (`swiftshader_indirect`)                   |
-| 2026-06-12 | [`detox/detox.config.js`](detox/detox.config.js)                                                         | Changed device type from `connected` to `emulator`, adbName pattern to `.*Emulator.*`           |
-| 2026-06-12 | [`detox/runners/jest/runner.js`](detox/runners/jest/runner.js)                                           | Fixed duplicate `afterAll` hooks, added proper error handling, switched to `Detox.initModule()` |
-| 2026-06-12 | [`App.tsx`](App.tsx)                                                                                     | Added `testID` and `accessibilityLabel` props for E2E element targeting                         |
+| Date       | File                                                                                                     | Fix                                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-06-13 | [`package.json`](package.json)                                                                           | Fixed cmd.exe env var syntax — removed spaces before `&&` in test:e2e scripts to prevent trailing space in ANDROID_SDK_ROOT path |
+| 2026-06-12 | [`C:/Users/USER/.android/avd/ExpoAVD.avd/config.ini`](C:/Users/USER/.android/avd/ExpoAVD.avd/config.ini) | Fixed `hw.ramSize` from `96M` → `2560M`, enabled GPU (`swiftshader_indirect`)                                                    |
+| 2026-06-12 | [`detox/detox.config.js`](detox/detox.config.js)                                                         | Changed device type from `connected` to `emulator`, adbName pattern to `.*Emulator.*`                                            |
+| 2026-06-12 | [`detox/runners/jest/runner.js`](detox/runners/jest/runner.js)                                           | Fixed duplicate `afterAll` hooks, added proper error handling, switched to `Detox.initModule()`                                  |
+| 2026-06-12 | [`App.tsx`](App.tsx)                                                                                     | Added `testID` and `accessibilityLabel` props for E2E element targeting                                                          |
+
+### Fix Details: cmd.exe Environment Variable Trailing Space Bug (2026-06-13)
+
+**Problem**: Running detox tests with the command:
+
+```cmd
+set ANDROID_SDK_ROOT=C:\Users\USER\AppData\Local\Android\Sdk && set ANDROID_HOME=...
+```
+
+Resulted in `ANDROID_SDK_ROOT` having a trailing space (`"C:\...\Sdk "`), causing detox to look for adb at `Sdk \platform-tools` instead of `Sdk\platform-tools`.
+
+**Root Cause**: In cmd.exe, when using `set VAR=value &&`, the space before `&&` is included as part of the variable value. This is a cmd.exe parsing quirk — everything between `=` and whitespace/EOF becomes the value.
+
+**Solution**: Use `&&` without leading spaces:
+
+```cmd
+set ANDROID_SDK_ROOT=C:\Users\USER\AppData\Local\Android\Sdk&& set ANDROID_HOME=...&& detox test ...
+```
+
+**Affected scripts in [`package.json`](package.json:36)**:
+
+- `test:e2e:test` — now uses `&&` without spaces
+- `test:e2e` — now uses `&&` without spaces
+
+**For manual runs**, use either:
+
+```cmd
+:: Option A: No spaces before &&
+set ANDROID_SDK_ROOT=C:\Users\USER\AppData\Local\Android\Sdk&& set ANDROID_HOME=C:\Users\USER\AppData\Local\Android\Sdk&& npx detox test --loglevel verbose
+
+:: Option B: Use PowerShell instead (no space issue)
+$env:ANDROID_SDK_ROOT="C:\Users\USER\AppData\Local\Android\Sdk"
+$env:ANDROID_HOME="C:\Users\USER\AppData\Local\Android\Sdk"
+npx detox test -c android --loglevel verbose
+
+:: Option C: Use npm scripts (recommended)
+npm run test:e2e:test
+```
 
 ## Known Issues & Fixes Needed
 
 1. ~~**ADB not in PATH**~~ — FIXED: ADB is in system PATH (`adb version` → v1.0.41)
 2. ~~**Emulator not in PATH**~~ — FIXED: Emulator is in system PATH (`where emulator` resolves correctly)
 3. **NDK not configured**: `android/local.properties` has empty `ndk.dir=` — may be needed for some native modules
+4. ⚠️ **cmd.exe env var space bug**: When setting environment variables in cmd.exe scripts, never put a space before `&&`. Use `set VAR=value&&` not `set VAR=value &&`. A space before `&&` gets included in the variable value, breaking path resolution for ANDROID_SDK_ROOT/ANDROID_HOME.

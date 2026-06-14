@@ -1,0 +1,47 @@
+﻿node.exe : ● Validation Warning:
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Users\USER\AppData\Roaming\n ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (● Validation Warning::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+  Unknown option "maxWorker" with value 1 was found. Did you mean "maxWorkers"?
+  This is probably a typing mistake. Fixing it will remove this message.
+
+  Configuration Documentation:
+  https://jestjs.io/docs/configuration
+
+● Validation Warning:
+
+  Unknown option "maxWorker" with value 1 was found. Did you mean "maxWorkers"?
+  This is probably a typing mistake. Fixing it will remove this message.
+
+  Configuration Documentation:
+  https://jestjs.io/docs/configuration
+
+FAIL detox/e2e/init.test.js
+  ● Test suite failed to run
+
+    TypeError: Cannot read properties of undefined (reading 'pilot')
+
+    [0m [90m 60 |[39m     [90m// We need to bridge the gap by setting it on both.[39m
+     [90m 61 |[39m     [36mconst[39m realGlobal [33m=[39m global[33m;[39m
+    [31m[1m>[22m[39m[90m 62 |[39m     [36mif[39m ([33m![39mrealGlobal[33m.[39m__detox__) {
+     [90m    |[39m                  [31m[1m^[22m[39m
+     [90m 63 |[39m       realGlobal[33m.[39m__detox__ [33m=[39m {
+     [90m 64 |[39m         clientApi[33m:[39m require([32m"detox"[39m)[33m,[39m
+     [90m 65 |[39m         internalsApi[33m:[39m require([32m"detox/internals"[39m)[33m,[39m[0m
+
+      at CustomDetoxEnvironment.setup (runners/jest/custom-test-environment.js:62:18)
+      at CustomDetoxEnvironment.setup (runners/jest/custom-test-environment.js:117:7)
+
+Test Suites: 1 failed, 1 total
+Tests:       0 total
+Snapshots:   0 total
+Time:        3.169 s
+Ran all test suites matching detox/e2e/init.test.js.
+21:38:58.924 detox[47740] i Jest did not exit one second after the test run has completed.
+
+'This usually means that there are asynchronous operations that weren't stopped in your tests. Consider running Jest wi
+th `--detectOpenHandles` to troubleshoot this issue.

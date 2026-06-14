@@ -1,18 +1,10 @@
-const detox = require("detox");
-const config = require("../../detox.config.js");
-const adapter = require("detox/runners/jest/adapter");
-
-beforeAll(async () => {
-  await adapter.launchApp();
-});
-
-afterAll(async () => {
-  await adapter.clearWaits();
-  await detox.cleanup();
-});
-
 describe("init", () => {
-  it("should launch app", async () => {
+  it("should launch app and show root view", async () => {
+    await expect(element(by.id("app-root"))).toBeVisible();
+  });
+
+  it("should initialize device properly", async () => {
+    // Simple verification that Detox is working - just check the app is visible
     await expect(element(by.id("app-root"))).toBeVisible();
   });
 });

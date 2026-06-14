@@ -6,13 +6,16 @@ module.exports = {
       name: "android-emulator",
       type: "android.apk",
       binaryPath: "android/app/build/outputs/apk/debug/app-debug.apk",
-      build:
-        "cd android && .\\gradlew.bat assembleDebug -x lint --info && cd ..",
+      testBinaryPath:
+        "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
+      build: "cd android && .\\gradlew.bat assembleDebug -x lint && cd ..",
+      launchArgs: {
+        packagerPort: 8081,
+      },
       device: {
         type: "emulator",
         config: {
-          adbName: ".*Emulator.*",
-          useAdbArgs: "-e",
+          adbName: "emulator-5554",
         },
       },
     },
@@ -24,7 +27,8 @@ module.exports = {
       android: {
         type: "emulator",
         deviceProperties: {
-          adbName: ".*Emulator.*",
+          adbName: "emulator-5554",
+          avdName: "ExpoAVD",
         },
       },
     },

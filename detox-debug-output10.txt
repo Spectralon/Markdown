@@ -1,0 +1,29 @@
+﻿node.exe : FAIL detox/e2e/init.test.js
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Users\USER\AppData\Roaming\n ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (FAIL detox/e2e/init.test.js:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  ● Test suite failed to run
+
+    TypeError: Cannot read properties of null (reading 'onRegisterWorker')
+
+    [0m [90m 60 |[39m       realGlobal[33m.[39melement [33m=[39m detox[33m.[39melement[33m;[39m
+     [90m 61 |[39m       realGlobal[33m.[39mby [33m=[39m detox[33m.[39mby[33m;[39m
+    [31m[1m>[22m[39m[90m 62 |[39m       realGlobal[33m.[39mwaitFor [33m=[39m detox[33m.[39mwaitFor[33m;[3
+9m
+     [90m    |[39m                          [31m[1m^[22m[39m
+     [90m 63 |[39m       realGlobal[33m.[39mpilot [33m=[39m detox[33m.[39mpilot[33m;[39m
+     [90m 64 |[39m       realGlobal[33m.[39m[33mREPL[39m [33m=[39m detox[33m.[39m[33mREPL[39m[33m;[39m
+     [90m 65 |[39m       realGlobal[33m.[39mdetox [33m=[39m detox[33m;[39m[0m
+
+      at DetoxPrimaryContext.[installWorker] (../node_modules/detox/src/realms/DetoxPrimaryContext.js:151:22)
+      at CustomDetoxEnvironment.setup (runners/jest/custom-test-environment.js:62:26)
+      at CustomDetoxEnvironment.setup (runners/jest/custom-test-environment.js:143:7)
+
+Test Suites: 1 failed, 1 total
+Tests:       0 total
+Snapshots:   0 total
+Time:        0.329 s, estimated 4 s
+Ran all test suites matching detox/e2e/init.test.js.
