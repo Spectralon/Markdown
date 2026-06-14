@@ -4,6 +4,7 @@ import { withAndroidManifest } from 'expo/config-plugins';
  * Expo config plugin that adds intent filters for .md, .markdown and .txt files.
  * This makes the app appear in the "Open with..." dialog when a user taps a markdown or text file,
  * as well as in the share sheet when another app tries to share such a file.
+ * Also handles compound extensions like readme.md.txt or notes.markdown.txt.
  */
 const withMarkdownIntent = (config: any) => {
   return withAndroidManifest(config, (config) => {
@@ -45,7 +46,7 @@ const withMarkdownIntent = (config: any) => {
       const hasSendAction = actions?.some(
         (a: any) => a?.$?.['android:name'] === 'android.intent.action.SEND'
       );
-      // Keep LAUNCHER and MAIN filters, remove VIEW/Send filters that we'll replace
+      // Keep LAUNCHER and MAIN filters, remove VIEW/SEND filters that we'll replace
       if (hasViewAction || hasSendAction) {
         const dataEntries = f.data;
         const isMarkdownRelated = dataEntries?.some((d: any) => {
@@ -55,7 +56,7 @@ const withMarkdownIntent = (config: any) => {
             mimeType === 'text/markdown' ||
             mimeType === 'text/x-markdown' ||
             mimeType === 'text/plain' ||
-            mimeType === '*/*' && (pathPattern?.includes('.md') || pathPattern?.includes('.markdown') || pathPattern?.includes('.txt'))
+            (mimeType === '*/*' && (pathPattern?.includes('.md') || pathPattern?.includes('.markdown') || pathPattern?.includes('.txt')))
           );
         });
         // Only remove if it's markdown-related, keep other VIEW filters
@@ -82,15 +83,21 @@ const withMarkdownIntent = (config: any) => {
         // text/plain catch-all - many file managers use this for unknown text files
         { $: { 'android:mimeType': 'text/plain', 'android:scheme': 'content' } },
         { $: { 'android:mimeType': 'text/plain', 'android:scheme': 'file' } },
-        // Wildcard MIME type with path patterns - catches any URI pointing to .md/.markdown/.txt files
-        // Note: No $ anchor for maximum compatibility across Android versions
+        // Wildcard MIME type with path patterns - catches any URI pointing to .md/.markdown files
+        // Note: No $ anchor for maximum compatibility across Android versions (matches substring)
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'content', 'android:host': '*', 'android:pathPattern': '.*\\.md' } },
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'file', 'android:host': '*', 'android:pathPattern': '.*\\.md' } },
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'content', 'android:host': '*', 'android:pathPattern': '.*\\.markdown' } },
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'file', 'android:host': '*', 'android:pathPattern': '.*\\.markdown' } },
-        // .txt file associations
+        // .txt file associations (including compound extensions like readme.md.txt)
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'content', 'android:host': '*', 'android:pathPattern': '.*\\.txt' } },
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'file', 'android:host': '*', 'android:pathPattern': '.*\\.txt' } },
+        // Compound extension patterns - files like readme.md.txt, notes.markdown.txt
+        // These catch cases where a markdown file has been saved with an additional .txt extension
+        { $: { 'android:mimeType': '*/*', 'android:scheme': 'content', 'android:host': '*', 'android:pathPattern': '.*\\.md\\.txt' } },
+        { $: { 'android:mimeType': '*/*', 'android:scheme': 'file', 'android:host': '*', 'android:pathPattern': '.*\\.md\\.txt' } },
+        { $: { 'android:mimeType': '*/*', 'android:scheme': 'content', 'android:host': '*', 'android:pathPattern': '.*\\.markdown\\.txt' } },
+        { $: { 'android:mimeType': '*/*', 'android:scheme': 'file', 'android:host': '*', 'android:pathPattern': '.*\\.markdown\\.txt' } },
       ],
     };
 
@@ -106,14 +113,17 @@ const withMarkdownIntent = (config: any) => {
         // Markdown MIME types for shared content
         { $: { 'android:mimeType': 'text/markdown' } },
         { $: { 'android:mimeType': 'text/x-markdown' } },
-        // text/plain with path pattern for shared files
+        // text/plain with path pattern for shared files (including compound extensions)
         { $: { 'android:mimeType': 'text/plain', 'android:pathPattern': '.*\\.md' } },
         { $: { 'android:mimeType': 'text/plain', 'android:pathPattern': '.*\\.markdown' } },
         { $: { 'android:mimeType': 'text/plain', 'android:pathPattern': '.*\\.txt' } },
-        // Wildcard with path pattern for any shared file ending in .md/.markdown/.txt
+        // Wildcard with path pattern for any shared file (including compound extensions)
         { $: { 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.md' } },
         { $: { 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.markdown' } },
         { $: { 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.txt' } },
+        // Compound extension patterns for share sheet - files like readme.md.txt
+        { $: { 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.md\\.txt' } },
+        { $: { 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.markdown\\.txt' } },
       ],
     };
 

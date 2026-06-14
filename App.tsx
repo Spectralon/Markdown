@@ -56,7 +56,7 @@ export default function App() {
     try {
       const result = await DocumentPicker.getDocumentAsync({
         copyToCacheDirectory: true,
-        type: ['text/markdown', 'text/x-markdown', 'text/*'],
+        type: ['text/markdown', 'text/x-markdown', 'text/plain', 'text/*'],
       });
 
       if (result.canceled) {

@@ -240,6 +240,7 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
 
   return (
     <ScrollView
+      testID="markdown-viewer"
       style={{ flex: 1, backgroundColor: colorScheme === 'dark' ? '#0d1117' : '#ffffff' }}
       contentContainerStyle={{ paddingBottom: 32 }}
     >
