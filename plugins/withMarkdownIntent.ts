@@ -1,9 +1,9 @@
 import { withAndroidManifest } from 'expo/config-plugins';
 
 /**
- * Expo config plugin that adds intent filters for .md and .markdown files.
- * This makes the app appear in the "Open with..." dialog when a user taps a markdown file,
- * as well as in the share sheet when another app tries to share a markdown file.
+ * Expo config plugin that adds intent filters for .md, .markdown and .txt files.
+ * This makes the app appear in the "Open with..." dialog when a user taps a markdown or text file,
+ * as well as in the share sheet when another app tries to share such a file.
  */
 const withMarkdownIntent = (config: any) => {
   return withAndroidManifest(config, (config) => {
@@ -55,7 +55,7 @@ const withMarkdownIntent = (config: any) => {
             mimeType === 'text/markdown' ||
             mimeType === 'text/x-markdown' ||
             mimeType === 'text/plain' ||
-            mimeType === '*/*' && (pathPattern?.includes('.md') || pathPattern?.includes('.markdown'))
+            mimeType === '*/*' && (pathPattern?.includes('.md') || pathPattern?.includes('.markdown') || pathPattern?.includes('.txt'))
           );
         });
         // Only remove if it's markdown-related, keep other VIEW filters
@@ -82,12 +82,15 @@ const withMarkdownIntent = (config: any) => {
         // text/plain catch-all - many file managers use this for unknown text files
         { $: { 'android:mimeType': 'text/plain', 'android:scheme': 'content' } },
         { $: { 'android:mimeType': 'text/plain', 'android:scheme': 'file' } },
-        // Wildcard MIME type with path patterns - catches any URI pointing to .md/.markdown files
+        // Wildcard MIME type with path patterns - catches any URI pointing to .md/.markdown/.txt files
         // Note: No $ anchor for maximum compatibility across Android versions
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'content', 'android:host': '*', 'android:pathPattern': '.*\\.md' } },
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'file', 'android:host': '*', 'android:pathPattern': '.*\\.md' } },
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'content', 'android:host': '*', 'android:pathPattern': '.*\\.markdown' } },
         { $: { 'android:mimeType': '*/*', 'android:scheme': 'file', 'android:host': '*', 'android:pathPattern': '.*\\.markdown' } },
+        // .txt file associations
+        { $: { 'android:mimeType': '*/*', 'android:scheme': 'content', 'android:host': '*', 'android:pathPattern': '.*\\.txt' } },
+        { $: { 'android:mimeType': '*/*', 'android:scheme': 'file', 'android:host': '*', 'android:pathPattern': '.*\\.txt' } },
       ],
     };
 
@@ -106,9 +109,11 @@ const withMarkdownIntent = (config: any) => {
         // text/plain with path pattern for shared files
         { $: { 'android:mimeType': 'text/plain', 'android:pathPattern': '.*\\.md' } },
         { $: { 'android:mimeType': 'text/plain', 'android:pathPattern': '.*\\.markdown' } },
-        // Wildcard with path pattern for any shared file ending in .md/.markdown
+        { $: { 'android:mimeType': 'text/plain', 'android:pathPattern': '.*\\.txt' } },
+        // Wildcard with path pattern for any shared file ending in .md/.markdown/.txt
         { $: { 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.md' } },
         { $: { 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.markdown' } },
+        { $: { 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.txt' } },
       ],
     };
 
