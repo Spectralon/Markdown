@@ -1,16 +1,12 @@
 import React from 'react';
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useColorScheme,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text as RNText, View as RNView } from 'react-native';
 import Markdown, { renderRules } from 'react-native-markdown-display';
 import { Highlight, themes } from 'prism-react-renderer';
 
+import { useTheme } from '../contexts/ThemeContext';
+
 // Map prism token types to RN text colors (dark theme)
-const tokenColors: Record<string, string> = {
+const darkTokenColors: Record<string, string> = {
   keyword: '#569cd6',
   controlFlow: '#569cd6',
   keywordControl: '#569cd6',
@@ -33,72 +29,80 @@ const tokenColors: Record<string, string> = {
   'string.escape': '#ce9178',
 };
 
-const defaultColor = '#d4d4d4';
-
-// Custom fence (code block with language) renderer with prism syntax highlighting
-const fence = (
-  node: any,
-  children: React.ReactNode[],
-  _parent: any,
-  styles: Record<string, any>
-) => {
-  const lang = node.attributes?.language || 'text';
-  const code = node.children?.map((c: any) => c.content).join('\n') || '';
-
-  return (
-    <Highlight key={node.key} code={code} language={lang} theme={themes.vsDark}>
-      {({ tokens, getLineProps, getTokenProps }) => (
-        <View
-          style={[
-            styles.fence as any,
-            styles.code_block as any,
-            { padding: 12, borderRadius: 6, backgroundColor: '#1e1e1e', marginVertical: 4 },
-          ]}
-        >
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View>
-              {tokens.map((line: any[], i: number) => (
-                <Text key={i} {...getLineProps({ line })} style={{ flexDirection: 'row', paddingHorizontal: 4, minHeight: 20 }}>
-                  {line.map((token: any, key: number) => {
-                    const props = getTokenProps({ token });
-                    const type = (props.className || '').split(' ').pop() || '';
-                    const color = tokenColors[type] || defaultColor;
-                    return (
-                      <Text key={key} style={{ color }}>
-                        {token.content}
-                      </Text>
-                    );
-                  })}
-                </Text>
-              ))}
-            </View>
-          </ScrollView>
-        </View>
-      )}
-    </Highlight>
-  );
+// Light theme prism token colors (VS Code light)
+const lightTokenColors: Record<string, string> = {
+  keyword: '#0000ff',
+  controlFlow: '#0000ff',
+  keywordControl: '#0000ff',
+  function: '#795e26',
+  functionName: '#795e26',
+  string: '#a31515',
+  number: '#098658',
+  comment: '#008000',
+  punctuation: '#393a34',
+  operator: '#d14',
+  variable: '#001080',
+  property: '#001080',
+  tag: '#0000ff',
+  boolean: '#0000ff',
+  constant: '#098658',
+  type: '#267f99',
+  class: '#267f99',
+  variableReference: '#001080',
+  escape: '#a31515',
+  'string.escape': '#a31515',
 };
 
-// Custom inline code renderer with light background
-const customRenderRules = {
-  ...renderRules,
-  fence,
-  code_inline: (
+// Custom fence (code block with language) renderer with prism syntax highlighting
+const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
+  return (
     node: any,
     children: React.ReactNode[],
     _parent: any,
     styles: Record<string, any>
-  ) => (
-    <Text key={node.key} style={styles.code_inline as any}>
-      {children}
-    </Text>
-  ),
+  ) => {
+    const lang = node.attributes?.language || 'text';
+    const code = node.children?.map((c: any) => c.content).join('\n') || '';
+
+    return (
+      <Highlight key={node.key} code={code} language={lang} theme={themes.vsDark}>
+        {({ tokens, getLineProps, getTokenProps }) => (
+          <RNView
+            style={[
+              styles.fence as any,
+              styles.code_block as any,
+              { padding: 12, borderRadius: 6, backgroundColor: codeBg, marginVertical: 4 },
+            ]}
+          >
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <RNView>
+                {tokens.map((line: any[], i: number) => (
+                  <RNText key={i} {...getLineProps({ line })} style={{ flexDirection: 'row', paddingHorizontal: 4, minHeight: 20 }}>
+                    {line.map((token: any, key: number) => {
+                      const props = getTokenProps({ token });
+                      const type = (props.className || '').split(' ').pop() || '';
+                      const color = tokenColors[type] || '#d4d4d4';
+                      return (
+                        <RNText key={key} style={{ color }}>
+                          {token.content}
+                        </RNText>
+                      );
+                    })}
+                  </RNText>
+                ))}
+              </RNView>
+            </ScrollView>
+          </RNView>
+        )}
+      </Highlight>
+    );
+  };
 };
 
-const createMarkdownStyles = () =>
+const createMarkdownStyles = (isDark: boolean, colors: any) =>
   StyleSheet.create({
     body: {
-      color: '#1a1a1a',
+      color: isDark ? colors.primaryText : '#1a1a1a',
       fontSize: 16,
       lineHeight: 24,
       paddingHorizontal: 16,
@@ -107,7 +111,7 @@ const createMarkdownStyles = () =>
     heading1: {
       fontSize: 28,
       fontWeight: '700',
-      color: '#111',
+      color: isDark ? colors.primaryText : '#111',
       marginTop: 20,
       marginBottom: 12,
       paddingHorizontal: 16,
@@ -115,7 +119,7 @@ const createMarkdownStyles = () =>
     heading2: {
       fontSize: 22,
       fontWeight: '600',
-      color: '#222',
+      color: isDark ? colors.secondaryText : '#222',
       marginTop: 16,
       marginBottom: 8,
       paddingHorizontal: 16,
@@ -123,7 +127,7 @@ const createMarkdownStyles = () =>
     heading3: {
       fontSize: 18,
       fontWeight: '600',
-      color: '#333',
+      color: isDark ? colors.accentBlue : '#333',
       marginTop: 12,
       marginBottom: 6,
       paddingHorizontal: 16,
@@ -131,7 +135,7 @@ const createMarkdownStyles = () =>
     heading4: {
       fontSize: 16,
       fontWeight: '600',
-      color: '#333',
+      color: isDark ? colors.accentBlue : '#333',
       marginTop: 10,
       marginBottom: 4,
       paddingHorizontal: 16,
@@ -139,7 +143,7 @@ const createMarkdownStyles = () =>
     heading5: {
       fontSize: 15,
       fontWeight: '600',
-      color: '#444',
+      color: isDark ? colors.tertiaryText : '#444',
       marginTop: 8,
       marginBottom: 4,
       paddingHorizontal: 16,
@@ -147,7 +151,7 @@ const createMarkdownStyles = () =>
     heading6: {
       fontSize: 14,
       fontWeight: '600',
-      color: '#555',
+      color: isDark ? colors.tertiaryText : '#555',
       marginTop: 8,
       marginBottom: 4,
       paddingHorizontal: 16,
@@ -157,30 +161,30 @@ const createMarkdownStyles = () =>
       paddingHorizontal: 16,
     },
     code_inline: {
-      backgroundColor: '#f0f0f0',
+      backgroundColor: isDark ? colors.inlineCodeBg : '#f0f0f0',
       borderRadius: 4,
       paddingVertical: 2,
       paddingHorizontal: 6,
       fontFamily: 'Courier New',
       fontSize: 14,
-      color: '#d63384',
+      color: isDark ? colors.accentPink : '#d63384',
     },
     fence: {
-      backgroundColor: '#1e1e1e',
+      backgroundColor: isDark ? '#44475a' : colors.codeBackground,
       borderRadius: 6,
       padding: 12,
       marginVertical: 4,
     },
     code_block: {
-      backgroundColor: '#1e1e1e',
+      backgroundColor: isDark ? '#44475a' : colors.codeBackground,
       borderRadius: 6,
       padding: 12,
       marginVertical: 4,
     },
     blockquote: {
       borderLeftWidth: 4,
-      borderLeftColor: '#007AFF',
-      backgroundColor: '#f8f9fa',
+      borderLeftColor: isDark ? colors.blockquoteBorder : '#0969da',
+      backgroundColor: isDark ? colors.blockquoteBg : '#f8f9fa',
       paddingVertical: 8,
       paddingHorizontal: 12,
       marginVertical: 8,
@@ -201,26 +205,26 @@ const createMarkdownStyles = () =>
     },
     table: {
       borderWidth: 1,
-      borderColor: '#ddd',
+      borderColor: isDark ? colors.tableBorder : '#ddd',
       borderRadius: 4,
       marginVertical: 8,
       marginHorizontal: 16,
     },
     th: {
-      backgroundColor: '#f5f5f5',
+      backgroundColor: isDark ? colors.tableHeaderBg : '#f5f5f5',
       fontWeight: '700',
       padding: 8,
       borderBottomWidth: 1,
-      borderBottomColor: '#ddd',
+      borderBottomColor: isDark ? colors.tableBorder : '#ddd',
     },
     td: {
       padding: 8,
       borderBottomWidth: 1,
-      borderBottomColor: '#eee',
+      borderBottomColor: isDark ? colors.borderLight : '#eee',
     },
     hr: {
+      backgroundColor: isDark ? colors.horizontalRule : '#ddd',
       height: 1,
-      backgroundColor: '#ddd',
       marginVertical: 12,
       marginHorizontal: 16,
     },
@@ -235,13 +239,35 @@ interface MarkdownViewerProps {
 }
 
 export default function MarkdownViewer({ content }: MarkdownViewerProps) {
-  const colorScheme = useColorScheme();
-  const markdownStyles = createMarkdownStyles();
+  const { isDark, colors } = useTheme();
+  const markdownStyles = createMarkdownStyles(isDark, colors);
+
+  // Select token colors based on theme
+  const activeTokenColors = isDark ? darkTokenColors : lightTokenColors;
+  const codeBg = isDark ? '#44475a' : colors.codeBackground;
+
+  // Create fence renderer with current theme's token colors and background
+  const customFence = createFence(activeTokenColors, codeBg);
+
+  const customRenderRules = {
+    ...renderRules,
+    fence: customFence,
+    code_inline: (
+      node: any,
+      children: React.ReactNode[],
+      _parent: any,
+      styles: Record<string, any>
+    ) => (
+      <RNText key={node.key} style={styles.code_inline as any}>
+        {children}
+      </RNText>
+    ),
+  };
 
   return (
     <ScrollView
       testID="markdown-viewer"
-      style={{ flex: 1, backgroundColor: colorScheme === 'dark' ? '#0d1117' : '#ffffff' }}
+      style={{ flex: 1, backgroundColor: colors.background }}
       contentContainerStyle={{ paddingBottom: 32 }}
     >
       <Markdown

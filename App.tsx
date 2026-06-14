@@ -5,21 +5,23 @@ import {
   StyleSheet,
   Text as RNText,
   View as RNView,
-  useColorScheme,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Linking from 'expo-linking';
 
+import { ThemeProvider } from './contexts/ThemeContext';
+import { useTheme } from './contexts/ThemeContext';
 import { useMarkdownStore } from './store/markdownStore';
 import MarkdownViewer from './components/MarkdownViewer';
+import ThemeToggle from './components/ThemeToggle';
 
-export default function App() {
+function AppContent() {
   const isLoading = useMarkdownStore((s) => s.isLoading);
   const error = useMarkdownStore((s) => s.error);
   const content = useMarkdownStore((s) => s.content);
   const loadFile = useMarkdownStore((s) => s.loadFile);
 
-  const colorScheme = useColorScheme();
+  const { colors, isDark } = useTheme();
 
   // Handle cold start from file intent (user tapped a .md file)
   useEffect(() => {
@@ -76,18 +78,24 @@ export default function App() {
 
   // If content is loaded, show the markdown viewer
   if (content) {
-    return <MarkdownViewer content={content} />;
+    return (
+      <RNView style={{ flex: 1 }}>
+        <MarkdownViewer content={content} />
+        <ThemeToggle />
+      </RNView>
+    );
   }
 
-  const buttonStyle = [styles.button, { backgroundColor: '#007AFF' }];
+  const buttonStyle = [styles.button, { backgroundColor: colors.accentBlue }];
 
   // Show error if loading failed
   if (error) {
     return (
-      <RNView testID="app-error" style={[styles.container, { backgroundColor: colorScheme === 'dark' ? '#0d1117' : '#fff' }]}>
+      <RNView testID="app-error" style={[styles.container, { backgroundColor: colors.background }]}>
+        <ThemeToggle />
         <RNView style={styles.errorContainer}>
-          <RNText style={styles.errorTitle}>Error</RNText>
-          <RNText style={styles.errorMessage}>{error}</RNText>
+          <RNText style={[styles.errorTitle, { color: colors.accentRed }]}>Error</RNText>
+          <RNText style={[styles.errorMessage, { color: colors.secondaryText }]}>{error}</RNText>
           <Pressable testID="app-pick-file-btn" style={buttonStyle} onPress={handlePickFile}>
             <RNText style={styles.buttonText}>Pick a file</RNText>
           </Pressable>
@@ -101,12 +109,21 @@ export default function App() {
     <RNView
       testID="app-root"
       accessibilityLabel="app-root"
-      style={[styles.container, { backgroundColor: colorScheme === 'dark' ? '#0d1117' : '#fff' }]}
+      style={[styles.container, { backgroundColor: colors.background }]}
     >
+      <ThemeToggle />
       <Pressable testID="app-select-file-btn" style={buttonStyle} onPress={handlePickFile}>
         <RNText style={styles.buttonText}>Select Markdown File</RNText>
       </Pressable>
     </RNView>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <AppContent />
+    </ThemeProvider>
   );
 }
 
@@ -123,12 +140,10 @@ const styles = StyleSheet.create({
   errorTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#ff4444',
     marginBottom: 8,
   },
   errorMessage: {
     fontSize: 16,
-    color: '#666',
     textAlign: 'center',
     marginBottom: 24,
   },
