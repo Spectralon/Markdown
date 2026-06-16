@@ -61,8 +61,8 @@ const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
     _parent: any,
     styles: Record<string, any>
   ) => {
-    const lang = node.attributes?.language || 'text';
-    const code = node.children?.map((c: any) => c.content).join('\n') || '';
+    const lang = node.sourceInfo || node.attributes?.language || 'text';
+    const code = node.content || '';
 
     return (
       <Highlight key={node.key} code={code} language={lang} theme={themes.vsDark}>
