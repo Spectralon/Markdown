@@ -1,12 +1,12 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text as RNText, View } from 'react-native';
+import { Image, Pressable, StyleSheet } from 'react-native';
 
 import { useTheme } from '../contexts/ThemeContext';
 
-const modeLabels: Record<string, string> = {
-  auto: 'A',
-  dark: 'D',
-  light: 'L',
+const icons: Record<string, number> = {
+  auto: require('../assets/SettingsIconBoldColored.png'),
+  dark: require('../assets/MoonIcon.png'),
+  light: require('../assets/SunIcon.png'),
 };
 
 export default function ThemeToggle() {
@@ -18,9 +18,11 @@ export default function ThemeToggle() {
       onPress={cycleTheme}
       style={[styles.button, { backgroundColor: colors.surfaceVariant }]}
     >
-      <RNText style={[styles.label, { color: colors.accentBlue }]}>
-        {modeLabels[mode] || 'A'}
-      </RNText>
+      <Image
+        source={icons[mode] || icons.auto}
+        style={{ width: 24, height: 24 }}
+        resizeMode="contain"
+      />
     </Pressable>
   );
 }
@@ -40,9 +42,5 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.25,
     shadowRadius: 2,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: '700',
   },
 });
