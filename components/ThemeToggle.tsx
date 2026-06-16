@@ -28,10 +28,10 @@ export default function ThemeToggle() {
 const styles = StyleSheet.create({
   button: {
     position: 'absolute',
-    top: 8,
+    top: 24,
     right: 8,
-    width: 40,
-    height: 40,
+    width: 32,
+    height: 32,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
