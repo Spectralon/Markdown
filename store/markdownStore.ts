@@ -1,5 +1,7 @@
 import { create } from 'zustand';
-import * as FileSystem from 'expo-file-system/legacy';
+import { NativeModules } from 'react-native';
+
+const { IntentModule } = NativeModules;
 
 interface MarkdownState {
   content: string;
@@ -29,11 +31,38 @@ export const useMarkdownStore = create<MarkdownState & MarkdownActions>(
       try {
         set({ isLoading: true, error: null });
         
-        // Copy to cache directory if needed for reliable access
-        const cacheUri = `${FileSystem.cacheDirectory}${name || 'temp-markdown.md'}`;
-        await FileSystem.copyAsync({ from: uri, to: cacheUri });
+        // First try to get pre-read content from native module
+        if (IntentModule && typeof IntentModule.getContent === 'function') {
+          const preReadContent = await IntentModule.getContent();
+          if (preReadContent) {
+            console.log('[Store] Loaded pre-read content:', preReadContent.length, 'chars');
+            set({
+              content: preReadContent,
+              fileName: name || null,
+              isLoading: false,
+              error: null,
+            });
+            return;
+          }
+        }
         
-        const content = await FileSystem.readAsStringAsync(cacheUri);
+        // Fallback: try native readFileContent (may work for some URIs)
+        if (IntentModule && typeof IntentModule.readFileContent === 'function') {
+          const content = await IntentModule.readFileContent(uri);
+          set({
+            content,
+            fileName: name || null,
+            isLoading: false,
+            error: null,
+          });
+          return;
+        }
+        
+        // Last resort fallback to expo-file-system
+        const FileSystem = require('expo-file-system/legacy');
+        const cacheUri = `${FileSystem.cacheDirectory}${name || 'temp-markdown.md'}`;
+        await FileSystem.FileSystem.copyAsync({ from: uri, to: cacheUri });
+        const content = await FileSystem.FileSystem.readAsStringAsync(cacheUri);
         
         set({
           content,
@@ -43,6 +72,7 @@ export const useMarkdownStore = create<MarkdownState & MarkdownActions>(
         });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : 'Failed to load file';
+        console.error('[Store] loadFile error:', message);
         set({ isLoading: false, error: message });
       }
     },

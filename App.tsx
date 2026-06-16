@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Alert,
+  NativeModules,
   Pressable,
   StyleSheet,
   Text as RNText,
@@ -8,6 +9,8 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Linking from 'expo-linking';
+
+const { IntentModule } = NativeModules;
 
 import { ThemeProvider } from './contexts/ThemeContext';
 import { useTheme } from './contexts/ThemeContext';
@@ -23,14 +26,32 @@ function AppContent() {
 
   const { colors, isDark } = useTheme();
 
+  // Track the last processed URL to prevent duplicates
+  const lastProcessedUrlRef = useRef<string | null>(null);
+
   // Handle cold start from file intent (user tapped a .md file)
   useEffect(() => {
     const handleDeepLink = async () => {
       try {
-        const initialUrl = await Linking.getInitialURL();
-        if (initialUrl) {
+        // First, try the native IntentModule (more reliable for initial intents)
+        let initialUrl: string | null = null;
+        
+        if (IntentModule) {
+          initialUrl = await IntentModule.getInitialURL();
+          console.log('[DeepLink] Native getInitialURL:', initialUrl);
+        }
+        
+        // Fallback to expo-linking if native module didn't return a URL
+        if (!initialUrl) {
+          initialUrl = await Linking.getInitialURL();
+          console.log('[DeepLink] Expo Linking getInitialURL:', initialUrl);
+        }
+
+        if (initialUrl && initialUrl !== lastProcessedUrlRef.current) {
           const fileName = initialUrl.split('/').pop() || null;
+          console.log('[DeepLink] Loading file:', initialUrl, 'as', fileName);
           await loadFile(initialUrl, fileName ?? undefined);
+          lastProcessedUrlRef.current = initialUrl;
           return;
         }
       } catch (e) {
@@ -43,14 +64,43 @@ function AppContent() {
 
   // Handle hot start (app already running, user opens another .md file)
   useEffect(() => {
-    const subscription = Linking.addEventListener('url', async (event: { url: string }) => {
-      if (event.url) {
-        const fileName = event.url.split('/').pop() || null;
-        await loadFile(event.url, fileName ?? undefined);
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollingActive = true;
+    
+    const checkPendingUrl = async () => {
+      try {
+        if (!pollingActive || !IntentModule) return;
+        
+        const url = await IntentModule.getPendingURL();
+        
+        if (url && url !== lastProcessedUrlRef.current) {
+          const fileName = url.split('/').pop() || null;
+          console.log('[DeepLink] Hot start URL (native):', url, 'as', fileName);
+          await loadFile(url, fileName ?? undefined);
+          lastProcessedUrlRef.current = url;
+          // Stop polling after successfully processing a URL
+          pollingActive = false;
+          if (pollTimer) clearTimeout(pollTimer);
+        }
+      } catch (e) {
+        console.error('Hot start error:', e);
       }
-    });
+    };
 
-    return () => subscription.remove();
+    // Poll every 500ms for pending URLs while app is running
+    const poll = () => {
+      if (!pollingActive) return;
+      checkPendingUrl();
+      pollTimer = setTimeout(poll, 500);
+    };
+    
+    // Start polling after a short delay to allow onNewIntent to fire
+    pollTimer = setTimeout(poll, 1000);
+    
+    return () => {
+      pollingActive = false;
+      if (pollTimer) clearTimeout(pollTimer);
+    };
   }, [loadFile]);
 
   // Open file picker when user taps the app icon (no content loaded yet)

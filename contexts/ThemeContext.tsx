@@ -118,7 +118,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const colors = resolveColors(store.mode, effectiveSystemScheme);
 
   useEffect(() => {
-    // Hydrate from AsyncStorage on mount
+    // Hydrate from AsyncStorage on mount - update store but don't block rendering
     loadThemeMode().then((saved) => {
       if (saved !== store.mode) {
         useThemeStore.setState({ mode: saved });
@@ -133,9 +133,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     store.setMode(nextMode);
   };
 
-  // Conditional rendering AFTER all hooks - this is safe
-  if (!initialized) return null;
-
+  // Render immediately with current store values - don't block children from rendering
+  // This is critical for deep link handling: AppContent must render so that
+  // Linking.getInitialURL() can be called before the initial URL event is consumed
   return (
     <ThemeContext.Provider value={{ mode: store.mode, isDark, colors, cycleTheme }}>
       {children}

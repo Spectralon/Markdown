@@ -2,37 +2,57 @@ import { withAndroidManifest } from 'expo/config-plugins';
 
 /**
  * Expo config plugin that adds intent filters for .md, .markdown and .txt files.
- * This makes the app appear in the "Open with..." dialog when a user taps a markdown or text file,
- * as well as in the share sheet when another app tries to share such a file.
- * Also handles compound extensions like readme.md.txt or notes.markdown.txt.
  */
-// Помощник для генерации шаблонов путей
-const buildFileMatchData = (extension: string, scheme?: string) => {
+const buildFileMatchData = (extension: string) => {
   const dataEntries: any[] = [];
   const mimeTypes = ['*/*', 'text/plain'];
 
   mimeTypes.forEach((mimeType) => {
-    const baseAttrs: any = { 'android:mimeType': mimeType };
-    
-    if (scheme) {
-      baseAttrs['android:scheme'] = scheme;
-      baseAttrs['android:host'] = '*';
-    }
+    // 1. WITHOUT scheme - matches ANY URI (content://, file://, etc.)
+    // This is critical for Android's MIME type resolution
+    const noSchemeAttrs: any = { 'android:mimeType': mimeType };
 
-    // 1. Для Android 12+ (API 31): Идеальное решение через pathSuffix
+    // pathSuffix without scheme
     dataEntries.push({
-      $: { ...baseAttrs, 'android:pathSuffix': `.${extension}` }
+      $: { ...noSchemeAttrs, 'android:pathSuffix': `.${extension}` }
     });
 
-    // 2. Для старых версий Android: хак для обхода бага с несколькими точками
-    // Генерируем паттерны: .*\\.md, .*\\..*\\.md, .*\\..*\\..*\\.md и т.д.
+    // pathPattern variants for compound extensions
     const base = '.*';
-    const dot = '\\\\.'; // В JS это превратится в \\., что в XML станет правильным экранированием
+    const dot = '\\\\.';
 
     for (let i = 0; i <= 5; i++) {
       const pathPattern = base + (dot + base).repeat(i) + dot + extension;
       dataEntries.push({
-        $: { ...baseAttrs, 'android:pathPattern': pathPattern }
+        $: { ...noSchemeAttrs, 'android:pathPattern': pathPattern }
+      });
+    }
+
+    // 2. WITH scheme='content' - for content:// URIs from file managers
+    const contentAttrs: any = { 'android:mimeType': mimeType, 'android:scheme': 'content' };
+
+    dataEntries.push({
+      $: { ...contentAttrs, 'android:pathSuffix': `.${extension}` }
+    });
+
+    for (let i = 0; i <= 5; i++) {
+      const pathPattern = base + (dot + base).repeat(i) + dot + extension;
+      dataEntries.push({
+        $: { ...contentAttrs, 'android:pathPattern': pathPattern }
+      });
+    }
+
+    // 3. WITH scheme='file' - for file:// URIs
+    const fileAttrs: any = { 'android:mimeType': mimeType, 'android:scheme': 'file' };
+
+    dataEntries.push({
+      $: { ...fileAttrs, 'android:pathSuffix': `.${extension}` }
+    });
+
+    for (let i = 0; i <= 5; i++) {
+      const pathPattern = base + (dot + base).repeat(i) + dot + extension;
+      dataEntries.push({
+        $: { ...fileAttrs, 'android:pathPattern': pathPattern }
       });
     }
   });
@@ -70,7 +90,7 @@ const withMarkdownIntent = (config: any) => {
 
     const existingFilters = activity['intent-filter'] || [];
 
-    // Очистка предыдущих фильтров (обновлено для поддержки проверки pathSuffix)
+    // Remove previous markdown-related filters (idempotent)
     const filteredFilters = existingFilters.filter((f: any) => {
       const actions = f.action;
       const hasViewAction = actions?.some((a: any) => a?.$?.['android:name'] === 'android.intent.action.VIEW');
@@ -86,7 +106,6 @@ const withMarkdownIntent = (config: any) => {
           return (
             mimeType === 'text/markdown' ||
             mimeType === 'text/x-markdown' ||
-            // Расширенная проверка на удаление, чтобы плагин был идемпотентным
             pathPattern.includes('.md') || pathPattern.includes('.markdown') || pathPattern.includes('.txt') ||
             pathSuffix.includes('.md') || pathSuffix.includes('.markdown') || pathSuffix.includes('.txt')
           );
@@ -96,7 +115,7 @@ const withMarkdownIntent = (config: any) => {
       return true;
     });
 
-    // Intent filter для ACTION_VIEW (открытие из файловых менеджеров)
+    // Intent filter for ACTION VIEW (opening from file managers)
     const viewIntentFilter = {
       action: [{ $: { 'android:name': 'android.intent.action.VIEW' } }],
       category: [
@@ -104,23 +123,17 @@ const withMarkdownIntent = (config: any) => {
         { $: { 'android:name': 'android.intent.category.BROWSABLE' } },
       ],
       data: [
-        { $: { 'android:mimeType': 'text/markdown', 'android:scheme': 'content' } },
-        { $: { 'android:mimeType': 'text/markdown', 'android:scheme': 'file' } },
-        { $: { 'android:mimeType': 'text/x-markdown', 'android:scheme': 'content' } },
-        { $: { 'android:mimeType': 'text/x-markdown', 'android:scheme': 'file' } },
-        { $: { 'android:mimeType': 'text/plain', 'android:scheme': 'content' } },
-        { $: { 'android:mimeType': 'text/plain', 'android:scheme': 'file' } },
-        // Массово добавляем сгенерированные правила для всех расширений
-        ...buildFileMatchData('md', 'content'),
-        ...buildFileMatchData('md', 'file'),
-        ...buildFileMatchData('markdown', 'content'),
-        ...buildFileMatchData('markdown', 'file'),
-        ...buildFileMatchData('txt', 'content'),
-        ...buildFileMatchData('txt', 'file'),
+        // Specific markdown MIME types (scheme-agnostic)
+        { $: { 'android:mimeType': 'text/markdown' } },
+        { $: { 'android:mimeType': 'text/x-markdown' } },
+        // text/plain without scheme - matches ANY URI with .txt extension
+        ...buildFileMatchData('md'),
+        ...buildFileMatchData('markdown'),
+        ...buildFileMatchData('txt'),
       ],
     };
 
-    // Intent filter для ACTION_SEND (меню "Поделиться" из других приложений)
+    // Intent filter for ACTION SEND (share sheet from other apps)
     const sendIntentFilter = {
       action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
       category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
