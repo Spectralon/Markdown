@@ -1,60 +1,38 @@
 import { withAndroidManifest } from 'expo/config-plugins';
 
 /**
- * Expo config plugin that adds intent filters for .md, .markdown and .txt files.
+ * Генерирует массив data-элементов, жестко привязанных к конкретному расширению.
+ * Теперь обязательно включает android:host, без которого маски путей игнорируются.
  */
 const buildFileMatchData = (extension: string) => {
   const dataEntries: any[] = [];
   const mimeTypes = ['*/*', 'text/plain'];
+  const schemes = ['content', 'file'];
 
   mimeTypes.forEach((mimeType) => {
-    // 1. WITHOUT scheme - matches ANY URI (content://, file://, etc.)
-    // This is critical for Android's MIME type resolution
-    const noSchemeAttrs: any = { 'android:mimeType': mimeType };
+    schemes.forEach((scheme) => {
+      const baseAttrs = {
+        'android:mimeType': mimeType,
+        'android:scheme': scheme,
+        'android:host': '*', // КРИТИЧЕСКИ ВАЖНО! Без этого Android игнорирует pathPattern и pathSuffix
+      };
 
-    // pathSuffix without scheme
-    dataEntries.push({
-      $: { ...noSchemeAttrs, 'android:pathSuffix': `.${extension}` }
-    });
-
-    // pathPattern variants for compound extensions
-    const base = '.*';
-    const dot = '\\\\.';
-
-    for (let i = 0; i <= 5; i++) {
-      const pathPattern = base + (dot + base).repeat(i) + dot + extension;
+      // 1. Для Android 12+ (API 31+)
       dataEntries.push({
-        $: { ...noSchemeAttrs, 'android:pathPattern': pathPattern }
+        $: { ...baseAttrs, 'android:pathSuffix': `.${extension}` }
       });
-    }
 
-    // 2. WITH scheme='content' - for content:// URIs from file managers
-    const contentAttrs: any = { 'android:mimeType': mimeType, 'android:scheme': 'content' };
-
-    dataEntries.push({
-      $: { ...contentAttrs, 'android:pathSuffix': `.${extension}` }
+      // 2. Для старых версий Android (обход бага с несколькими точками в имени)
+      const base = '.*';
+      const dot = '\\\\.'; // В XML превратится в \\. для экранирования точки
+      
+      for (let i = 0; i <= 5; i++) {
+        const pathPattern = base + (dot + base).repeat(i) + dot + extension;
+        dataEntries.push({
+          $: { ...baseAttrs, 'android:pathPattern': pathPattern }
+        });
+      }
     });
-
-    for (let i = 0; i <= 5; i++) {
-      const pathPattern = base + (dot + base).repeat(i) + dot + extension;
-      dataEntries.push({
-        $: { ...contentAttrs, 'android:pathPattern': pathPattern }
-      });
-    }
-
-    // 3. WITH scheme='file' - for file:// URIs
-    const fileAttrs: any = { 'android:mimeType': mimeType, 'android:scheme': 'file' };
-
-    dataEntries.push({
-      $: { ...fileAttrs, 'android:pathSuffix': `.${extension}` }
-    });
-
-    for (let i = 0; i <= 5; i++) {
-      const pathPattern = base + (dot + base).repeat(i) + dot + extension;
-      dataEntries.push({
-        $: { ...fileAttrs, 'android:pathPattern': pathPattern }
-      });
-    }
   });
 
   return dataEntries;
@@ -90,7 +68,7 @@ const withMarkdownIntent = (config: any) => {
 
     const existingFilters = activity['intent-filter'] || [];
 
-    // Remove previous markdown-related filters (idempotent)
+    // Очистка старых фильтров
     const filteredFilters = existingFilters.filter((f: any) => {
       const actions = f.action;
       const hasViewAction = actions?.some((a: any) => a?.$?.['android:name'] === 'android.intent.action.VIEW');
@@ -115,36 +93,46 @@ const withMarkdownIntent = (config: any) => {
       return true;
     });
 
-    // Intent filter for ACTION VIEW (opening from file managers)
-    const viewIntentFilter = {
+    // Фабрики для создания изолированных блоков
+    const createViewIntentFilter = (data: any[]) => ({
       action: [{ $: { 'android:name': 'android.intent.action.VIEW' } }],
       category: [
         { $: { 'android:name': 'android.intent.category.DEFAULT' } },
         { $: { 'android:name': 'android.intent.category.BROWSABLE' } },
       ],
-      data: [
-        // Specific markdown MIME types (scheme-agnostic)
-        { $: { 'android:mimeType': 'text/markdown' } },
-        { $: { 'android:mimeType': 'text/x-markdown' } },
-        // text/plain without scheme - matches ANY URI with .txt extension
-        ...buildFileMatchData('md'),
-        ...buildFileMatchData('markdown'),
-        ...buildFileMatchData('txt'),
-      ],
-    };
+      data,
+    });
 
-    // Intent filter for ACTION SEND (share sheet from other apps)
-    const sendIntentFilter = {
+    const createSendIntentFilter = (data: any[]) => ({
       action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
       category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
-      data: [
+      data,
+    });
+
+    // Формируем чистые, изолированные группы фильтров
+    const newFilters = [
+      // Группа 1: Строгие MIME-типы (для файлов из современных SAF-проводников через content:// с ID)
+      createViewIntentFilter([
         { $: { 'android:mimeType': 'text/markdown' } },
         { $: { 'android:mimeType': 'text/x-markdown' } },
-        ...buildFileMatchData('md'),
-        ...buildFileMatchData('markdown'),
-        ...buildFileMatchData('txt'),
-      ],
-    };
+        { $: { 'android:mimeType': 'text/plain' } }, // Позволит открывать файлы, распознанные как обычный текст
+      ]),
+      createSendIntentFilter([
+        { $: { 'android:mimeType': 'text/markdown' } },
+        { $: { 'android:mimeType': 'text/x-markdown' } },
+        { $: { 'android:mimeType': 'text/plain' } },
+      ]),
+
+      // Группа 2: Фильтры по расширениям путей (для file:// и проводников старого типа)
+      createViewIntentFilter(buildFileMatchData('md')),
+      createSendIntentFilter(buildFileMatchData('md')),
+
+      createViewIntentFilter(buildFileMatchData('markdown')),
+      createSendIntentFilter(buildFileMatchData('markdown')),
+
+      createViewIntentFilter(buildFileMatchData('txt')),
+      createSendIntentFilter(buildFileMatchData('txt')),
+    ];
 
     const launcherFilterIndex = filteredFilters.findIndex((f: any) => {
       const actions = f.action;
@@ -152,11 +140,9 @@ const withMarkdownIntent = (config: any) => {
     });
 
     if (launcherFilterIndex >= 0) {
-      filteredFilters.splice(launcherFilterIndex + 1, 0, viewIntentFilter);
-      filteredFilters.splice(launcherFilterIndex + 2, 0, sendIntentFilter);
+      filteredFilters.splice(launcherFilterIndex + 1, 0, ...newFilters);
     } else {
-      filteredFilters.push(viewIntentFilter);
-      filteredFilters.push(sendIntentFilter);
+      filteredFilters.push(...newFilters);
     }
 
     activity['intent-filter'] = filteredFilters;
