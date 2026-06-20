@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Alert,
+  BackHandler,
   NativeEventEmitter,
   NativeModules,
   Pressable,
@@ -28,6 +29,7 @@ function AppContent() {
   const error = useMarkdownStore((s) => s.error);
   const content = useMarkdownStore((s) => s.content);
   const loadFile = useMarkdownStore((s) => s.loadFile);
+  const clearContent = useMarkdownStore((s) => s.clearContent);
   const finishInitializing = useMarkdownStore((s) => s.finishInitializing);
 
   const { colors, isDark } = useTheme();
@@ -109,6 +111,28 @@ function AppContent() {
       subscription.remove();
     };
   }, [loadFile]);
+
+  // Hardware back button: when a document is open (content) or the error
+  // screen is showing, go back to the "Select Markdown File" picker instead
+  // of exiting the app. On the picker itself, fall through to the default
+  // behavior (Android closes the app).
+  useEffect(() => {
+    const onBackPress = () => {
+      if (content || error) {
+        clearContent();
+        // Allow the same file to be reopened via deep link after going back.
+        lastProcessedUrlRef.current = null;
+        return true; // consume the event
+      }
+      return false; // default behavior (exit app from the picker)
+    };
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+
+    return () => {
+      subscription.remove();
+    };
+  }, [content, error, clearContent]);
 
   // Open file picker when user taps the app icon (no content loaded yet)
   const handlePickFile = async () => {

@@ -315,16 +315,19 @@ npx detox test -c android --headless --loglevel verbose 2>&1
 
 ### Test Suites
 
-The project includes four test suites with **23 tests**:
+The project includes five test suites with **25 tests**:
 
-| Test File                    | Tests | Description                                                                                                                                   |
-| ---------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `init.test.js`               | 2     | Basic app initialization and device setup                                                                                                     |
-| `markdown-file-open.test.js` | 13    | File picker, deep links, MIME type handling, and the launch loading screen                                                                    |
-| `theme-toggle.test.js`       | 4     | Theme mode switching and persistence                                                                                                          |
-| `orientation.test.js`        | 4     | Landscape/portrait auto-rotate (uses `device.setOrientation`); verifies the activity does not restart on rotation and the layout stays usable |
+| Test File                    | Tests | Description                                                                                                                                             |
+| ---------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init.test.js`               | 2     | Basic app initialization and device setup                                                                                                               |
+| `markdown-file-open.test.js` | 13    | File picker, deep links, MIME type handling, and the launch loading screen                                                                              |
+| `theme-toggle.test.js`       | 4     | Theme mode switching and persistence                                                                                                                    |
+| `orientation.test.js`        | 4     | Landscape/portrait auto-rotate (uses `device.setOrientation`); verifies the activity does not restart on rotation and the layout stays usable           |
+| `back-button.test.js`        | 2     | Hardware Back button: returns to the "Select Markdown File" picker when a document/error screen is shown; falls through to default (exit) on the picker |
 
 > **Note**: Because the app now shows a loading screen (`app-loading` testID) on launch while it probes for a pending file intent, tests wait for the file picker (`waitFor(element(by.id("app-root"))).toBeVisible()`) instead of asserting it immediately after `reloadReactNative()`. `markdown-file-open.test.js` relies on `device.reloadReactNative()` in its `beforeEach`, which can intermittently disconnect from the Detox server on a cold first run (the failing test varies between runs and only asserts `app-loading`/`app-root`/`app-select-file-btn` visibility). Re-running the suite clears it. The `orientation.test.js` suite avoids `reloadReactNative()` and uses the standard `launchApp` hook in `detox/runners/jest/runner.js`.
+
+> **Note**: `back-button.test.js` drives a file open via `device.launchApp({ url: "file:///data/data/ru.specter.markdown/files/back-test.md" })`, so create that file in the app's internal storage before running the suite (e.g. `adb shell "run-as ru.specter.markdown sh -c 'printf \"# Back Test\n\" > files/back-test.md'"`). The suite issues the hardware Back key via `adb shell input keyevent KEYCODE_BACK` (helper `pressBackViaAdb()`) rather than `device.pressBack()`, because this project's instrumentation build does not bundle `androidx.test.uiautomator.UiDevice`, which `device.pressBack()` requires.
 
 ### Architecture Notes
 
