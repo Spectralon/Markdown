@@ -260,8 +260,14 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
       _parent: any,
       styles: Record<string, any>
     ) => (
+      // `code_inline` is a leaf node in react-native-markdown-display: its text
+      // lives in `node.content`, while `node.children` (and therefore `children`)
+      // is empty. Rendering `children` produced blank inline-code spans (most
+      // visible as empty cells in all-inline-code table columns). Use
+      // `node.content` to match the library's stock behaviour, falling back to
+      // `children` defensively.
       <RNText key={node.key} style={styles.code_inline as any}>
-        {children}
+        {node.content ?? children}
       </RNText>
     ),
   };
