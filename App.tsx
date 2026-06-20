@@ -66,11 +66,13 @@ function AppContent() {
   useEffect(() => {
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let pollingActive = true;
+    let attemptCount = 0;
+    const MAX_POLL_ATTEMPTS = 20; // Stop after ~11 seconds (1s initial + 20 * 500ms)
     
     const checkPendingUrl = async () => {
+      if (!pollingActive || !IntentModule) return;
+      
       try {
-        if (!pollingActive || !IntentModule) return;
-        
         const url = await IntentModule.getPendingURL();
         
         if (url && url !== lastProcessedUrlRef.current) {
@@ -81,15 +83,22 @@ function AppContent() {
           // Stop polling after successfully processing a URL
           pollingActive = false;
           if (pollTimer) clearTimeout(pollTimer);
+          return;
         }
       } catch (e) {
         console.error('Hot start error:', e);
       }
     };
 
-    // Poll every 500ms for pending URLs while app is running
+    // Poll for pending URLs, but stop after MAX_POLL_ATTEMPTS to avoid perpetual timers
     const poll = () => {
-      if (!pollingActive) return;
+      if (!pollingActive || attemptCount >= MAX_POLL_ATTEMPTS) {
+        if (attemptCount >= MAX_POLL_ATTEMPTS) {
+          console.log('[DeepLink] Stopping polling after max attempts');
+        }
+        return;
+      }
+      attemptCount++;
       checkPendingUrl();
       pollTimer = setTimeout(poll, 500);
     };

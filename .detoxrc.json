@@ -7,34 +7,16 @@
       "build": "cd android && .\\gradlew.bat assembleDebug assembleDebugAndroidTest -x lint -x test && cd .."
     }
   },
-  "devices": {
-    "attached": {
-      "type": "android.attached",
-      "config": {
-        "adbName": "emulator-5554"
-      }
-    }
-  },
   "configurations": {
     "android": {
       "device": {
-        "type": "android.attached",
-        "config": {
-          "adbName": "emulator-5554"
-        }
+        "type": "android.emulator",
+        "device": "ExpoAVD"
       },
-      "app": "android.apk"
-    }
-  },
-  "testSettings": {
-    "id": "detox-android",
-    "runnerConfig": "detox/runners/jest/runner.js",
-    "config": {
-      "device": {
-        "type": "android.attached",
-        "config": {
-          "adbName": "emulator-5554"
-        }
+      "app": "android.apk",
+      "launchArgs": {
+        "packagerPort": 8081,
+        "ramDiskPath": "10.0.2.2"
       }
     }
   },
