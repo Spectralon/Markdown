@@ -9,6 +9,8 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Linking from 'expo-linking';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const { IntentModule } = NativeModules;
 
@@ -25,6 +27,7 @@ function AppContent() {
   const loadFile = useMarkdownStore((s) => s.loadFile);
 
   const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
 
   // Track the last processed URL to prevent duplicates
   const lastProcessedUrlRef = useRef<string | null>(null);
@@ -138,7 +141,8 @@ function AppContent() {
   // If content is loaded, show the markdown viewer
   if (content) {
     return (
-      <RNView style={{ flex: 1 }}>
+      <RNView style={{ flex: 1, paddingTop: insets.top, backgroundColor: colors.background }}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         <MarkdownViewer content={content} />
         <ThemeToggle />
       </RNView>
@@ -150,7 +154,11 @@ function AppContent() {
   // Show error if loading failed
   if (error) {
     return (
-      <RNView testID="app-error" style={[styles.container, { backgroundColor: colors.background }]}>
+      <RNView
+        testID="app-error"
+        style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}
+      >
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         <ThemeToggle />
         <RNView style={styles.errorContainer}>
           <RNText style={[styles.errorTitle, { color: colors.accentRed }]}>Error</RNText>
@@ -168,8 +176,9 @@ function AppContent() {
     <RNView
       testID="app-root"
       accessibilityLabel="app-root"
-      style={[styles.container, { backgroundColor: colors.background }]}
+      style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}
     >
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <ThemeToggle />
       <Pressable testID="app-select-file-btn" style={buttonStyle} onPress={handlePickFile}>
         <RNText style={styles.buttonText}>Select Markdown File</RNText>
@@ -180,9 +189,11 @@ function AppContent() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AppContent />
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AppContent />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 
