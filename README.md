@@ -33,6 +33,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - Open and view Markdown files from local storage via file picker or deep links
 - Support for deep links (open `.md` files directly from file managers, email, messaging apps)
 - Syntax-highlighted code blocks using Prism.js themes
+- In-document anchor links: tapping a Table-of-Contents link such as `[Features](#features)` scrolls the view to the matching heading (GitHub-style slugs); external `http(s)`/`mailto` links still open in the browser
 - Dark/Light/Auto theme mode with persistent preferences via AsyncStorage
 - Responsive layout that adapts to different screen sizes and orientations
 - Automatic portrait/landscape rotation driven by the device sensors (gyroscope/accelerometer), honoring the system auto-rotate toggle; the layout uses safe-area insets on all edges so content clears side display cutouts and the navigation bar in landscape
