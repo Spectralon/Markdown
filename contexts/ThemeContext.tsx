@@ -19,6 +19,8 @@ const draculaColors = {
   accentRed: '#ff5555',
   accentPink: '#ff79c6',
   accentYellow: '#f1fa8c',
+  code: '#a6b8ee',
+  codeInline: '#ff79c6',
   codeBackground: '#44475a',
   inlineCodeBg: '#44475a',
   tableHeaderBg: '#404559',
@@ -44,6 +46,8 @@ const lightColors = {
   accentRed: '#cf222e',
   accentPink: '#bf3989',
   accentYellow: '#9a6700',
+  code: '#8d9ba7',
+  codeInline: '#d63384',
   codeBackground: '#f6f8fa',
   inlineCodeBg: '#eff1f3',
   tableHeaderBg: '#f6f8fa',
@@ -68,6 +72,8 @@ export interface ThemeColors {
   accentRed: string;
   accentPink: string;
   accentYellow: string;
+  code: string;
+  codeInline: string;
   codeBackground: string;
   inlineCodeBg: string;
   tableHeaderBg: string;

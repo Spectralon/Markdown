@@ -83,7 +83,7 @@ const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
                     {line.map((token: any, key: number) => {
                       const props = getTokenProps({ token });
                       const type = (props.className || '').split(' ').pop() || '';
-                      const color = tokenColors[type] || '#d4d4d4';
+                      const color = tokenColors[type] || styles.code_block.color || '#c4c4c4';
                       return (
                         <RNText key={key} style={{ color }}>
                           {token.content}
@@ -169,7 +169,7 @@ const createMarkdownStyles = (isDark: boolean, colors: any) =>
       paddingHorizontal: 6,
       fontFamily: 'Courier New',
       fontSize: 14,
-      color: isDark ? colors.accentPink : '#d63384',
+      color: colors.codeInline || '#d63384',
     },
     fence: {
       backgroundColor: isDark ? '#44475a' : colors.codeBackground,
@@ -182,6 +182,7 @@ const createMarkdownStyles = (isDark: boolean, colors: any) =>
       borderRadius: 6,
       padding: 12,
       marginVertical: 4,
+      color: colors.code || '#d63384',
     },
     blockquote: {
       borderLeftWidth: 4,
