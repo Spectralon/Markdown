@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Alert,
+  NativeEventEmitter,
   NativeModules,
   Pressable,
   StyleSheet,
@@ -76,53 +77,36 @@ function AppContent() {
     handleDeepLink();
   }, [loadFile, finishInitializing]);
 
-  // Handle hot start (app already running, user opens another .md file)
+  // Handle hot start (app already running, user opens another .md file).
+  // The native side pushes an event on every onNewIntent (singleTask launchMode),
+  // so we react immediately instead of polling — the previous poll loop
+  // self-terminated after the first file and never picked up subsequent intents.
   useEffect(() => {
-    let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    let pollingActive = true;
-    let attemptCount = 0;
-    const MAX_POLL_ATTEMPTS = 20; // Stop after ~11 seconds (1s initial + 20 * 500ms)
-    
-    const checkPendingUrl = async () => {
-      if (!pollingActive || !IntentModule) return;
-      
-      try {
-        const url = await IntentModule.getPendingURL();
-        
-        if (url && url !== lastProcessedUrlRef.current) {
-          const fileName = url.split('/').pop() || null;
-          console.log('[DeepLink] Hot start URL (native):', url, 'as', fileName);
-          await loadFile(url, fileName ?? undefined);
-          lastProcessedUrlRef.current = url;
-          // Stop polling after successfully processing a URL
-          pollingActive = false;
-          if (pollTimer) clearTimeout(pollTimer);
-          return;
-        }
-      } catch (e) {
-        console.error('Hot start error:', e);
-      }
+    if (!IntentModule) return;
+
+    const emitter = new NativeEventEmitter(IntentModule);
+
+    const handleNewIntent = async (payload: {
+      uri?: string | null;
+      name?: string | null;
+      content?: string | null;
+    }) => {
+      const url = payload?.uri;
+      if (!url) return;
+
+      const fileName = payload?.name || url.split('/').pop() || null;
+      console.log('[DeepLink] Hot start event:', url, 'as', fileName);
+
+      // Always reload on a hot-start intent, even if the URI matches the
+      // currently shown file: the user explicitly tapped a file to open it.
+      lastProcessedUrlRef.current = url;
+      await loadFile(url, fileName ?? undefined, payload?.content ?? null);
     };
 
-    // Poll for pending URLs, but stop after MAX_POLL_ATTEMPTS to avoid perpetual timers
-    const poll = () => {
-      if (!pollingActive || attemptCount >= MAX_POLL_ATTEMPTS) {
-        if (attemptCount >= MAX_POLL_ATTEMPTS) {
-          console.log('[DeepLink] Stopping polling after max attempts');
-        }
-        return;
-      }
-      attemptCount++;
-      checkPendingUrl();
-      pollTimer = setTimeout(poll, 500);
-    };
-    
-    // Start polling after a short delay to allow onNewIntent to fire
-    pollTimer = setTimeout(poll, 1000);
-    
+    const subscription = emitter.addListener('onNewMarkdownIntent', handleNewIntent);
+
     return () => {
-      pollingActive = false;
-      if (pollTimer) clearTimeout(pollTimer);
+      subscription.remove();
     };
   }, [loadFile]);
 

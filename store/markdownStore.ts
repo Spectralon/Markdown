@@ -15,7 +15,7 @@ interface MarkdownState {
 }
 
 interface MarkdownActions {
-  loadFile: (uri: string, name?: string) => Promise<void>;
+  loadFile: (uri: string, name?: string, preReadContent?: string | null) => Promise<void>;
   setContent: (content: string, fileName?: string) => void;
   clearContent: () => void;
   finishInitializing: () => void;
@@ -37,12 +37,24 @@ export const useMarkdownStore = create<MarkdownState & MarkdownActions>(
       set({ initializing: false });
     },
 
-    loadFile: async (uri: string, name?: string) => {
+    loadFile: async (uri: string, name?: string, preReadContent?: string | null) => {
       try {
         // A real file is being loaded; leave the initial probe phase and
         // stay on the loading screen via isLoading.
         set({ isLoading: true, error: null, initializing: false });
-        
+
+        // If the caller already has the freshly-read content (e.g. the hot-start
+        // event payload), use it directly to avoid racing on shared native state.
+        if (preReadContent != null && preReadContent.length > 0) {
+          set({
+            content: preReadContent,
+            fileName: name || null,
+            isLoading: false,
+            error: null,
+          });
+          return;
+        }
+
         // First try to get pre-read content from native module
         if (IntentModule && typeof IntentModule.getContent === 'function') {
           const preReadContent = await IntentModule.getContent();
