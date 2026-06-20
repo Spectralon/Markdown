@@ -3,7 +3,7 @@
     "name": "Markdown",
     "slug": "Markdown",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -17,7 +17,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.spectral0n.Markdown"
+      "package": "ru.specter.markdown"
     },
     "web": {
       "favicon": "./assets/favicon.png"

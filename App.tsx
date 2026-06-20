@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Alert,
+  BackHandler,
+  NativeEventEmitter,
   NativeModules,
   Pressable,
   StyleSheet,
@@ -9,6 +11,8 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Linking from 'expo-linking';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const { IntentModule } = NativeModules;
 
@@ -17,19 +21,27 @@ import { useTheme } from './contexts/ThemeContext';
 import { useMarkdownStore } from './store/markdownStore';
 import MarkdownViewer from './components/MarkdownViewer';
 import ThemeToggle from './components/ThemeToggle';
+import LoadingScreen from './components/LoadingScreen';
 
 function AppContent() {
   const isLoading = useMarkdownStore((s) => s.isLoading);
+  const initializing = useMarkdownStore((s) => s.initializing);
   const error = useMarkdownStore((s) => s.error);
   const content = useMarkdownStore((s) => s.content);
   const loadFile = useMarkdownStore((s) => s.loadFile);
+  const clearContent = useMarkdownStore((s) => s.clearContent);
+  const finishInitializing = useMarkdownStore((s) => s.finishInitializing);
+  const beginLoading = useMarkdownStore((s) => s.beginLoading);
 
   const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
 
   // Track the last processed URL to prevent duplicates
   const lastProcessedUrlRef = useRef<string | null>(null);
 
-  // Handle cold start from file intent (user tapped a .md file)
+  // Handle cold start from file intent (user tapped a .md file).
+  // While this probe runs we stay on the loading screen; only once we confirm
+  // there is no pending file do we drop to the "Select Markdown File" button.
   useEffect(() => {
     const handleDeepLink = async () => {
       try {
@@ -50,58 +62,82 @@ function AppContent() {
         if (initialUrl && initialUrl !== lastProcessedUrlRef.current) {
           const fileName = initialUrl.split('/').pop() || null;
           console.log('[DeepLink] Loading file:', initialUrl, 'as', fileName);
+          // loadFile flips initializing off itself and keeps us on the loading
+          // screen via isLoading until the read completes.
           await loadFile(initialUrl, fileName ?? undefined);
           lastProcessedUrlRef.current = initialUrl;
           return;
         }
+
+        // No pending file intent: leave the initial loading screen.
+        finishInitializing();
       } catch (e) {
         console.error('Deep link error:', e);
+        finishInitializing();
       }
     };
 
     handleDeepLink();
-  }, [loadFile]);
+  }, [loadFile, finishInitializing]);
 
-  // Handle hot start (app already running, user opens another .md file)
+  // Handle hot start (app already running, user opens another .md file).
+  // The native side pushes an event on every onNewIntent (singleTask launchMode),
+  // so we react immediately instead of polling — the previous poll loop
+  // self-terminated after the first file and never picked up subsequent intents.
   useEffect(() => {
-    let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    let pollingActive = true;
-    
-    const checkPendingUrl = async () => {
-      try {
-        if (!pollingActive || !IntentModule) return;
-        
-        const url = await IntentModule.getPendingURL();
-        
-        if (url && url !== lastProcessedUrlRef.current) {
-          const fileName = url.split('/').pop() || null;
-          console.log('[DeepLink] Hot start URL (native):', url, 'as', fileName);
-          await loadFile(url, fileName ?? undefined);
-          lastProcessedUrlRef.current = url;
-          // Stop polling after successfully processing a URL
-          pollingActive = false;
-          if (pollTimer) clearTimeout(pollTimer);
-        }
-      } catch (e) {
-        console.error('Hot start error:', e);
-      }
+    if (!IntentModule) return;
+
+    const emitter = new NativeEventEmitter(IntentModule);
+
+    const handleNewIntent = async (payload: {
+      uri?: string | null;
+      name?: string | null;
+      content?: string | null;
+    }) => {
+      const url = payload?.uri;
+      if (!url) return;
+
+      const fileName = payload?.name || url.split('/').pop() || null;
+      console.log('[DeepLink] Hot start event:', url, 'as', fileName);
+
+      // Always reload on a hot-start intent, even if the URI matches the
+      // currently shown file: the user explicitly tapped a file to open it.
+      lastProcessedUrlRef.current = url;
+      // Paint the loading screen before the read so the previously open
+      // document/picker doesn't linger when the read is fast.
+      beginLoading();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await loadFile(url, fileName ?? undefined, payload?.content ?? null);
     };
 
-    // Poll every 500ms for pending URLs while app is running
-    const poll = () => {
-      if (!pollingActive) return;
-      checkPendingUrl();
-      pollTimer = setTimeout(poll, 500);
-    };
-    
-    // Start polling after a short delay to allow onNewIntent to fire
-    pollTimer = setTimeout(poll, 1000);
-    
+    const subscription = emitter.addListener('onNewMarkdownIntent', handleNewIntent);
+
     return () => {
-      pollingActive = false;
-      if (pollTimer) clearTimeout(pollTimer);
+      subscription.remove();
     };
-  }, [loadFile]);
+  }, [loadFile, beginLoading]);
+
+  // Hardware back button: when a document is open (content) or the error
+  // screen is showing, go back to the "Select Markdown File" picker instead
+  // of exiting the app. On the picker itself, fall through to the default
+  // behavior (Android closes the app).
+  useEffect(() => {
+    const onBackPress = () => {
+      if (content || error) {
+        clearContent();
+        // Allow the same file to be reopened via deep link after going back.
+        lastProcessedUrlRef.current = null;
+        return true; // consume the event
+      }
+      return false; // default behavior (exit app from the picker)
+    };
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+
+    return () => {
+      subscription.remove();
+    };
+  }, [content, error, clearContent]);
 
   // Open file picker when user taps the app icon (no content loaded yet)
   const handlePickFile = async () => {
@@ -119,6 +155,14 @@ function AppContent() {
       const uri = asset.uri;
       const name = asset.name || null;
 
+      // Flip into the loading state synchronously and yield one frame so the
+      // LoadingScreen actually paints before the (potentially synchronous/fast)
+      // read inside loadFile runs. Without this, React batches the isLoading
+      // and content updates into a single render and the loading screen never
+      // shows, leaving the old picker/content visible until the read finishes.
+      beginLoading();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
       await loadFile(uri, name ?? undefined);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to pick file';
@@ -126,14 +170,33 @@ function AppContent() {
     }
   };
 
-  // If content is loaded, show the markdown viewer
+  // If content is loaded, show the markdown viewer.
+  // Apply horizontal/bottom insets too so content clears side display cutouts
+  // and the navigation bar when the device is rotated to landscape.
   if (content) {
     return (
-      <RNView style={{ flex: 1 }}>
+      <RNView
+        style={{
+          flex: 1,
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: insets.bottom,
+          backgroundColor: colors.background,
+        }}
+      >
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         <MarkdownViewer content={content} />
         <ThemeToggle />
       </RNView>
     );
+  }
+
+  // Show a loading screen while probing for a pending file intent (cold start)
+  // or while a selected/linked file is being read. This prevents the
+  // "Select Markdown File" button from flashing before content resolves.
+  if (initializing || isLoading) {
+    return <LoadingScreen />;
   }
 
   const buttonStyle = [styles.button, { backgroundColor: colors.accentBlue }];
@@ -141,7 +204,20 @@ function AppContent() {
   // Show error if loading failed
   if (error) {
     return (
-      <RNView testID="app-error" style={[styles.container, { backgroundColor: colors.background }]}>
+      <RNView
+        testID="app-error"
+        style={[
+          styles.container,
+          {
+            backgroundColor: colors.background,
+            paddingTop: insets.top,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingBottom: insets.bottom,
+          },
+        ]}
+      >
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         <ThemeToggle />
         <RNView style={styles.errorContainer}>
           <RNText style={[styles.errorTitle, { color: colors.accentRed }]}>Error</RNText>
@@ -159,8 +235,18 @@ function AppContent() {
     <RNView
       testID="app-root"
       accessibilityLabel="app-root"
-      style={[styles.container, { backgroundColor: colors.background }]}
+      style={[
+        styles.container,
+        {
+          backgroundColor: colors.background,
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: insets.bottom,
+        },
+      ]}
     >
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <ThemeToggle />
       <Pressable testID="app-select-file-btn" style={buttonStyle} onPress={handlePickFile}>
         <RNText style={styles.buttonText}>Select Markdown File</RNText>
@@ -171,9 +257,11 @@ function AppContent() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AppContent />
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AppContent />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 

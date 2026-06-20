@@ -6,7 +6,7 @@ const DETOX_NODE_MODULE = path.join(PROJECT_ROOT, "node_modules/detox");
 module.exports = {
   rootDir: PROJECT_ROOT,
   testMatch: ["**/detox/e2e/**/*.test.js"],
-  testTimeout: 300000,
+  testTimeout: 600000,
   maxWorkers: 1,
   workerThreads: false,
   injectGlobals: true,

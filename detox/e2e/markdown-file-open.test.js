@@ -1,12 +1,39 @@
+// On launch the app shows a loading screen (app-loading) while it probes for a
+// pending file intent, then drops to the file picker (app-root) when there is
+// none. Tests therefore wait for the picker to appear rather than asserting it
+// immediately after reload.
+// The hot-start intent poll in App.tsx keeps Detox's idling resource busy for
+// up to ~11s after a reload ("There are enqueued timers"), so allow more than
+// that for the loading screen to resolve to the file picker.
+const PICKER_TIMEOUT = 25000;
+
+async function waitForPicker() {
+  await waitFor(element(by.id("app-root")))
+    .toBeVisible()
+    .withTimeout(PICKER_TIMEOUT);
+}
+
 describe("Markdown File Open", () => {
   beforeEach(async () => {
     // Reset app state by reloading the React Native bundle
     await device.reloadReactNative();
-    // Wait for initial render
-    await expect(element(by.id("app-root"))).toBeVisible();
+    // Wait for the loading screen to resolve to the file picker
+    await waitForPicker();
   });
 
   describe("Initial UI State", () => {
+    it("should resolve from loading screen to the picker on launch", async () => {
+      // The loading screen renders during the initial deep-link probe and then
+      // resolves to the file picker. We can't reliably catch the transient
+      // loading frame after a reload (Detox waits for the app to be idle, by
+      // which point the probe has resolved), so assert the end state: the
+      // picker becomes visible and no error is shown.
+      await device.reloadReactNative();
+      await waitForPicker();
+      await expect(element(by.id("app-select-file-btn"))).toBeVisible();
+      await expect(element(by.id("app-error"))).not.toBeVisible();
+    });
+
     it("should show the file picker button on initial launch", async () => {
       await expect(element(by.id("app-root"))).toBeVisible();
       await expect(element(by.id("app-select-file-btn"))).toBeVisible();

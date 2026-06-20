@@ -1,9 +1,43 @@
-import React from 'react';
-import { ScrollView, StyleSheet, Text as RNText, View as RNView } from 'react-native';
+import React, { useCallback, useRef } from 'react';
+import {
+  LayoutChangeEvent,
+  Linking,
+  ScrollView,
+  StyleSheet,
+  Text as RNText,
+  View as RNView,
+} from 'react-native';
 import Markdown, { renderRules } from 'react-native-markdown-display';
 import { Highlight, themes } from 'prism-react-renderer';
 
 import { useTheme } from '../contexts/ThemeContext';
+
+// GitHub-flavoured heading slug. Mirrors GitHub's anchor algorithm so links
+// written as `[Features](#features)` resolve to the `## Features` heading:
+//   - lowercase
+//   - strip everything that isn't a word char, space or hyphen
+//   - collapse spaces to single hyphens
+// e.g. "Building for Debug/Release" -> "building-for-debugrelease".
+function slugify(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, '')
+    .replace(/\s+/g, '-');
+}
+
+// Recursively collect the plain text of an AST node (headings hold their text
+// in nested children, e.g. text / strong / em nodes).
+function extractText(node: any): string {
+  if (!node) return '';
+  if (typeof node.content === 'string' && node.content.length > 0) {
+    return node.content;
+  }
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractText).join('');
+  }
+  return '';
+}
 
 // Map prism token types to RN text colors (dark theme)
 const darkTokenColors: Record<string, string> = {
@@ -62,7 +96,9 @@ const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
     styles: Record<string, any>
   ) => {
     const lang = node.sourceInfo || node.attributes?.language || 'text';
-    const code = node.content || '';
+    // markdown-it fences always include a trailing newline, which makes Prism
+    // emit an extra empty line at the bottom of every code block. Strip it.
+    const code = (node.content || '').replace(/\n$/, '');
 
     return (
       <Highlight key={node.key} code={code} language={lang} theme={themes.vsDark}>
@@ -81,7 +117,7 @@ const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
                     {line.map((token: any, key: number) => {
                       const props = getTokenProps({ token });
                       const type = (props.className || '').split(' ').pop() || '';
-                      const color = tokenColors[type] || '#d4d4d4';
+                      const color = tokenColors[type] || styles.code_block.color || '#c4c4c4';
                       return (
                         <RNText key={key} style={{ color }}>
                           {token.content}
@@ -167,7 +203,7 @@ const createMarkdownStyles = (isDark: boolean, colors: any) =>
       paddingHorizontal: 6,
       fontFamily: 'Courier New',
       fontSize: 14,
-      color: isDark ? colors.accentPink : '#d63384',
+      color: colors.codeInline || '#d63384',
     },
     fence: {
       backgroundColor: isDark ? '#44475a' : colors.codeBackground,
@@ -180,6 +216,7 @@ const createMarkdownStyles = (isDark: boolean, colors: any) =>
       borderRadius: 6,
       padding: 12,
       marginVertical: 4,
+      color: colors.code || '#d63384',
     },
     blockquote: {
       borderLeftWidth: 4,
@@ -249,23 +286,112 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   // Create fence renderer with current theme's token colors and background
   const customFence = createFence(activeTokenColors, codeBg);
 
+  // Outer scroll container ref + a registry mapping heading slug -> Y offset.
+  // Headings record their measured Y via onLayout; in-document `#anchor` links
+  // look the slug up here and scroll the ScrollView to that offset.
+  const scrollViewRef = useRef<ScrollView>(null);
+  const headingPositionsRef = useRef<Record<string, number>>({});
+
+  // Build a heading renderer for a given heading level. Wraps the stock heading
+  // View in an onLayout that records the heading's Y offset under its slug.
+  const makeHeadingRule = useCallback(
+    (level: 1 | 2 | 3 | 4 | 5 | 6) =>
+      (
+        node: any,
+        children: React.ReactNode[],
+        _parent: any,
+        styles: Record<string, any>
+      ) => {
+        const slug = slugify(extractText(node));
+        const onLayout = (e: LayoutChangeEvent) => {
+          if (slug) {
+            headingPositionsRef.current[slug] = e.nativeEvent.layout.y;
+          }
+        };
+        // `_VIEW_SAFE_headingN` is the View-flattened style the library uses for
+        // headings (the plain `headingN` carries text-only props).
+        const headingStyle =
+          styles[`_VIEW_SAFE_heading${level}`] ?? styles[`heading${level}`];
+        return (
+          <RNView key={node.key} style={headingStyle} onLayout={onLayout}>
+            {children}
+          </RNView>
+        );
+      },
+    []
+  );
+
+  const handleLinkPress = useCallback((href: string): boolean => {
+    if (href && href.startsWith('#')) {
+      const slug = slugify(href.slice(1));
+      const y = headingPositionsRef.current[slug];
+      if (typeof y === 'number') {
+        scrollViewRef.current?.scrollTo({ y: Math.max(y - 8, 0), animated: true });
+      }
+      // Returning false tells the library not to hand the href to the OS URL
+      // opener (which can't resolve a bare `#anchor` and no-ops/throws).
+      return false;
+    }
+    // External links (http/https/mailto/etc.) fall through to the default
+    // Linking.openURL behaviour.
+    return true;
+  }, []);
+
   const customRenderRules = {
     ...renderRules,
     fence: customFence,
+    heading1: makeHeadingRule(1),
+    heading2: makeHeadingRule(2),
+    heading3: makeHeadingRule(3),
+    heading4: makeHeadingRule(4),
+    heading5: makeHeadingRule(5),
+    heading6: makeHeadingRule(6),
+    link: (
+      node: any,
+      children: React.ReactNode[],
+      _parent: any,
+      styles: Record<string, any>
+    ) => {
+      const href: string = node.attributes?.href ?? '';
+      return (
+        <RNText
+          key={node.key}
+          testID={`markdown-link-${slugify(href.replace(/^#/, ''))}`}
+          accessibilityRole="link"
+          style={styles.link as any}
+          onPress={() => {
+            if (handleLinkPress(href)) {
+              Linking.openURL(href).catch(() => {
+                // Ignore unsupported/invalid external URLs.
+              });
+            }
+          }}
+        >
+          {children}
+        </RNText>
+      );
+    },
     code_inline: (
       node: any,
       children: React.ReactNode[],
       _parent: any,
       styles: Record<string, any>
     ) => (
+      // `code_inline` is a leaf node in react-native-markdown-display: its text
+      // lives in `node.content`, while `node.children` (and therefore `children`)
+      // is empty. Rendering `children` produced blank inline-code spans (most
+      // visible as empty cells in all-inline-code table columns). Use
+      // `node.content` to match the library's stock behaviour, falling back to
+      // `children` defensively.
       <RNText key={node.key} style={styles.code_inline as any}>
-        {children}
+        {node.content ?? children}
       </RNText>
     ),
   };
 
   return (
     <ScrollView
+      ref={scrollViewRef}
       testID="markdown-viewer"
       style={{ flex: 1, backgroundColor: colors.background }}
       contentContainerStyle={{ paddingBottom: 32 }}
@@ -274,6 +400,7 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         rules={customRenderRules}
         style={markdownStyles}
         mergeStyle={true}
+        onLinkPress={handleLinkPress}
       >
         {content}
       </Markdown>

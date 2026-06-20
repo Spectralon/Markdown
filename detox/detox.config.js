@@ -11,6 +11,8 @@ module.exports = {
       build: "cd android && .\\gradlew.bat assembleDebug -x lint && cd ..",
       launchArgs: {
         packagerPort: 8081,
+        // Android emulator uses 10.0.2.2 to reach host loopback
+        ramDiskPath: "10.0.2.2",
       },
       device: {
         type: "emulator",
@@ -18,6 +20,8 @@ module.exports = {
           adbName: "emulator-5554",
         },
       },
+      // Use 10.0.2.2 for Android emulator to reach host Metro bundler
+      debugServerAlignment: "10.0.2.2:8081",
     },
   },
   testSettings: {

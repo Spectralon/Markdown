@@ -39,3 +39,11 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Detox E2E test artifacts (screenshots, logcat, traces from test runs)
+artifacts/
+
+# Detox / debug log dumps
+detox-debug-output*.txt
+detox/debug-env.js
+detox/package-dump.txt
