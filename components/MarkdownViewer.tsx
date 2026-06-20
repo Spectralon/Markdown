@@ -62,7 +62,9 @@ const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
     styles: Record<string, any>
   ) => {
     const lang = node.sourceInfo || node.attributes?.language || 'text';
-    const code = node.content || '';
+    // markdown-it fences always include a trailing newline, which makes Prism
+    // emit an extra empty line at the bottom of every code block. Strip it.
+    const code = (node.content || '').replace(/\n$/, '');
 
     return (
       <Highlight key={node.key} code={code} language={lang} theme={themes.vsDark}>

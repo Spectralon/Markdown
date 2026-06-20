@@ -35,6 +35,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - Syntax-highlighted code blocks using Prism.js themes
 - Dark/Light/Auto theme mode with persistent preferences via AsyncStorage
 - Responsive layout that adapts to different screen sizes and orientations
+- Automatic portrait/landscape rotation driven by the device sensors (gyroscope/accelerometer), honoring the system auto-rotate toggle; the layout uses safe-area insets on all edges so content clears side display cutouts and the navigation bar in landscape
 - Error handling with user-friendly error messages and retry option
 - Deep history support (app correctly handles cold starts and hot starts from file intents)
 
@@ -311,13 +312,16 @@ npx detox test -c android --headless --loglevel verbose 2>&1
 
 ### Test Suites
 
-The project includes three test suites with **18 passing tests**:
+The project includes four test suites with **22 tests**:
 
-| Test File                    | Tests | Description                                 |
-| ---------------------------- | ----- | ------------------------------------------- |
-| `init.test.js`               | 2     | Basic app initialization and device setup   |
-| `markdown-file-open.test.js` | 12    | File picker, deep links, MIME type handling |
-| `theme-toggle.test.js`       | 4     | Theme mode switching and persistence        |
+| Test File                    | Tests | Description                                                                                                                                   |
+| ---------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init.test.js`               | 2     | Basic app initialization and device setup                                                                                                     |
+| `markdown-file-open.test.js` | 12    | File picker, deep links, MIME type handling                                                                                                   |
+| `theme-toggle.test.js`       | 4     | Theme mode switching and persistence                                                                                                          |
+| `orientation.test.js`        | 4     | Landscape/portrait auto-rotate (uses `device.setOrientation`); verifies the activity does not restart on rotation and the layout stays usable |
+
+> **Note**: `markdown-file-open.test.js` relies on `device.reloadReactNative()` in its `beforeEach`, which can intermittently disconnect from the Detox server on a cold first run (the failing test varies between runs and only asserts `app-root`/`app-select-file-btn` visibility). Re-running the suite clears it. The `orientation.test.js` suite avoids `reloadReactNative()` and uses the standard `launchApp` hook in `detox/runners/jest/runner.js`.
 
 ### Architecture Notes
 

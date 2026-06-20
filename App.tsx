@@ -138,10 +138,21 @@ function AppContent() {
     }
   };
 
-  // If content is loaded, show the markdown viewer
+  // If content is loaded, show the markdown viewer.
+  // Apply horizontal/bottom insets too so content clears side display cutouts
+  // and the navigation bar when the device is rotated to landscape.
   if (content) {
     return (
-      <RNView style={{ flex: 1, paddingTop: insets.top, backgroundColor: colors.background }}>
+      <RNView
+        style={{
+          flex: 1,
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: insets.bottom,
+          backgroundColor: colors.background,
+        }}
+      >
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <MarkdownViewer content={content} />
         <ThemeToggle />
@@ -156,7 +167,16 @@ function AppContent() {
     return (
       <RNView
         testID="app-error"
-        style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}
+        style={[
+          styles.container,
+          {
+            backgroundColor: colors.background,
+            paddingTop: insets.top,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingBottom: insets.bottom,
+          },
+        ]}
       >
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <ThemeToggle />
@@ -176,7 +196,16 @@ function AppContent() {
     <RNView
       testID="app-root"
       accessibilityLabel="app-root"
-      style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}
+      style={[
+        styles.container,
+        {
+          backgroundColor: colors.background,
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: insets.bottom,
+        },
+      ]}
     >
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <ThemeToggle />
