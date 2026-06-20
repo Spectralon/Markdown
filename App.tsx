@@ -19,12 +19,15 @@ import { useTheme } from './contexts/ThemeContext';
 import { useMarkdownStore } from './store/markdownStore';
 import MarkdownViewer from './components/MarkdownViewer';
 import ThemeToggle from './components/ThemeToggle';
+import LoadingScreen from './components/LoadingScreen';
 
 function AppContent() {
   const isLoading = useMarkdownStore((s) => s.isLoading);
+  const initializing = useMarkdownStore((s) => s.initializing);
   const error = useMarkdownStore((s) => s.error);
   const content = useMarkdownStore((s) => s.content);
   const loadFile = useMarkdownStore((s) => s.loadFile);
+  const finishInitializing = useMarkdownStore((s) => s.finishInitializing);
 
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -32,7 +35,9 @@ function AppContent() {
   // Track the last processed URL to prevent duplicates
   const lastProcessedUrlRef = useRef<string | null>(null);
 
-  // Handle cold start from file intent (user tapped a .md file)
+  // Handle cold start from file intent (user tapped a .md file).
+  // While this probe runs we stay on the loading screen; only once we confirm
+  // there is no pending file do we drop to the "Select Markdown File" button.
   useEffect(() => {
     const handleDeepLink = async () => {
       try {
@@ -53,17 +58,23 @@ function AppContent() {
         if (initialUrl && initialUrl !== lastProcessedUrlRef.current) {
           const fileName = initialUrl.split('/').pop() || null;
           console.log('[DeepLink] Loading file:', initialUrl, 'as', fileName);
+          // loadFile flips initializing off itself and keeps us on the loading
+          // screen via isLoading until the read completes.
           await loadFile(initialUrl, fileName ?? undefined);
           lastProcessedUrlRef.current = initialUrl;
           return;
         }
+
+        // No pending file intent: leave the initial loading screen.
+        finishInitializing();
       } catch (e) {
         console.error('Deep link error:', e);
+        finishInitializing();
       }
     };
 
     handleDeepLink();
-  }, [loadFile]);
+  }, [loadFile, finishInitializing]);
 
   // Handle hot start (app already running, user opens another .md file)
   useEffect(() => {
@@ -158,6 +169,13 @@ function AppContent() {
         <ThemeToggle />
       </RNView>
     );
+  }
+
+  // Show a loading screen while probing for a pending file intent (cold start)
+  // or while a selected/linked file is being read. This prevents the
+  // "Select Markdown File" button from flashing before content resolves.
+  if (initializing || isLoading) {
+    return <LoadingScreen />;
   }
 
   const buttonStyle = [styles.button, { backgroundColor: colors.accentBlue }];

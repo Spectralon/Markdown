@@ -6,6 +6,10 @@ const { IntentModule } = NativeModules;
 interface MarkdownState {
   content: string;
   fileName: string | null;
+  // True until the initial deep-link probe completes. Keeps the app on a
+  // loading screen on cold start so the "Select Markdown File" button never
+  // flashes before a pending file intent has a chance to load.
+  initializing: boolean;
   isLoading: boolean;
   error: string | null;
 }
@@ -14,22 +18,30 @@ interface MarkdownActions {
   loadFile: (uri: string, name?: string) => Promise<void>;
   setContent: (content: string, fileName?: string) => void;
   clearContent: () => void;
+  finishInitializing: () => void;
 }
 
 export const useMarkdownStore = create<MarkdownState & MarkdownActions>(
   (set) => ({
     content: '',
     fileName: null,
+    initializing: true,
     isLoading: false,
     error: null,
 
     setContent: (content, fileName) => {
-      set({ content, fileName: fileName || null, error: null });
+      set({ content, fileName: fileName || null, error: null, initializing: false });
+    },
+
+    finishInitializing: () => {
+      set({ initializing: false });
     },
 
     loadFile: async (uri: string, name?: string) => {
       try {
-        set({ isLoading: true, error: null });
+        // A real file is being loaded; leave the initial probe phase and
+        // stay on the loading screen via isLoading.
+        set({ isLoading: true, error: null, initializing: false });
         
         // First try to get pre-read content from native module
         if (IntentModule && typeof IntentModule.getContent === 'function') {

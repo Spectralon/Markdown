@@ -1,7 +1,12 @@
 describe("Theme Toggle", () => {
   beforeEach(async () => {
     await device.reloadReactNative();
-    await expect(element(by.id("app-root"))).toBeVisible();
+    // The app shows a loading screen first while probing for a file intent,
+    // then resolves to the root file picker. Allow time for the hot-start
+    // intent poll timers to drain so Detox can sync.
+    await waitFor(element(by.id("app-root")))
+      .toBeVisible()
+      .withTimeout(25000);
     // Wait a bit for theme store to hydrate from AsyncStorage
     await sleep(1000);
   });
@@ -36,7 +41,9 @@ describe("Theme Toggle", () => {
 
     // Reload the app
     await device.reloadReactNative();
-    await expect(element(by.id("app-root"))).toBeVisible();
+    await waitFor(element(by.id("app-root")))
+      .toBeVisible()
+      .withTimeout(25000);
     await sleep(1000);
 
     // The theme toggle should still exist (app is running)

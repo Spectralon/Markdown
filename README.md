@@ -38,6 +38,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - Automatic portrait/landscape rotation driven by the device sensors (gyroscope/accelerometer), honoring the system auto-rotate toggle; the layout uses safe-area insets on all edges so content clears side display cutouts and the navigation bar in landscape
 - Error handling with user-friendly error messages and retry option
 - Deep history support (app correctly handles cold starts and hot starts from file intents)
+- Loading screen shown on launch while probing for a pending file intent and while reading a file, so the "Select Markdown File" button never flashes before content resolves on a cold start
 
 ## Project Structure
 
@@ -61,6 +62,7 @@ Markdown/
 │
 ├── components/                      # Reusable UI components
 │   ├── MarkdownViewer.tsx           # Main markdown rendering component
+│   ├── LoadingScreen.tsx            # Full-screen loading indicator (shown during intent probe / file read)
 │   └── ThemeToggle.tsx              # Theme mode selector (Auto/Dark/Light)
 │
 ├── contexts/                        # React context providers
@@ -88,7 +90,7 @@ Markdown/
 ├── detox/                           # Detox E2E testing configuration
 │   ├── e2e/
 │   │   ├── init.test.js             # Basic app initialization tests
-│   │   ├── markdown-file-open.test.js  # File picker and deep link tests (12 tests)
+│   │   ├── markdown-file-open.test.js  # File picker, deep link, and loading screen tests (13 tests)
 │   │   ├── theme-toggle.test.js       # Theme toggle tests (4 tests)
 │   │   ├── jest.config.js             # Jest configuration for Detox tests
 │   │   ├── setup.js                   # Pre-test initialization
@@ -312,16 +314,16 @@ npx detox test -c android --headless --loglevel verbose 2>&1
 
 ### Test Suites
 
-The project includes four test suites with **22 tests**:
+The project includes four test suites with **23 tests**:
 
 | Test File                    | Tests | Description                                                                                                                                   |
 | ---------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `init.test.js`               | 2     | Basic app initialization and device setup                                                                                                     |
-| `markdown-file-open.test.js` | 12    | File picker, deep links, MIME type handling                                                                                                   |
+| `markdown-file-open.test.js` | 13    | File picker, deep links, MIME type handling, and the launch loading screen                                                                    |
 | `theme-toggle.test.js`       | 4     | Theme mode switching and persistence                                                                                                          |
 | `orientation.test.js`        | 4     | Landscape/portrait auto-rotate (uses `device.setOrientation`); verifies the activity does not restart on rotation and the layout stays usable |
 
-> **Note**: `markdown-file-open.test.js` relies on `device.reloadReactNative()` in its `beforeEach`, which can intermittently disconnect from the Detox server on a cold first run (the failing test varies between runs and only asserts `app-root`/`app-select-file-btn` visibility). Re-running the suite clears it. The `orientation.test.js` suite avoids `reloadReactNative()` and uses the standard `launchApp` hook in `detox/runners/jest/runner.js`.
+> **Note**: Because the app now shows a loading screen (`app-loading` testID) on launch while it probes for a pending file intent, tests wait for the file picker (`waitFor(element(by.id("app-root"))).toBeVisible()`) instead of asserting it immediately after `reloadReactNative()`. `markdown-file-open.test.js` relies on `device.reloadReactNative()` in its `beforeEach`, which can intermittently disconnect from the Detox server on a cold first run (the failing test varies between runs and only asserts `app-loading`/`app-root`/`app-select-file-btn` visibility). Re-running the suite clears it. The `orientation.test.js` suite avoids `reloadReactNative()` and uses the standard `launchApp` hook in `detox/runners/jest/runner.js`.
 
 ### Architecture Notes
 

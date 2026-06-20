@@ -1,6 +1,11 @@
 describe("Orientation auto-rotate", () => {
   beforeEach(async () => {
-    await expect(element(by.id("app-root"))).toBeVisible();
+    // The app shows a loading screen first while probing for a file intent,
+    // then resolves to the root file picker. Allow time for the hot-start
+    // intent poll timers to drain so Detox can sync.
+    await waitFor(element(by.id("app-root")))
+      .toBeVisible()
+      .withTimeout(25000);
     // Wait for theme store hydration / first render to settle.
     await sleep(1000);
   });
