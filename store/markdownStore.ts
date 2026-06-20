@@ -19,6 +19,9 @@ interface MarkdownActions {
   setContent: (content: string, fileName?: string) => void;
   clearContent: () => void;
   finishInitializing: () => void;
+  // Synchronously flip into the loading state so the loading screen can paint
+  // before any (potentially synchronous/fast) file read begins.
+  beginLoading: () => void;
 }
 
 export const useMarkdownStore = create<MarkdownState & MarkdownActions>(
@@ -35,6 +38,10 @@ export const useMarkdownStore = create<MarkdownState & MarkdownActions>(
 
     finishInitializing: () => {
       set({ initializing: false });
+    },
+
+    beginLoading: () => {
+      set({ isLoading: true, error: null, initializing: false });
     },
 
     loadFile: async (uri: string, name?: string, preReadContent?: string | null) => {

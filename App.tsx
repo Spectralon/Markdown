@@ -31,6 +31,7 @@ function AppContent() {
   const loadFile = useMarkdownStore((s) => s.loadFile);
   const clearContent = useMarkdownStore((s) => s.clearContent);
   const finishInitializing = useMarkdownStore((s) => s.finishInitializing);
+  const beginLoading = useMarkdownStore((s) => s.beginLoading);
 
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -102,6 +103,10 @@ function AppContent() {
       // Always reload on a hot-start intent, even if the URI matches the
       // currently shown file: the user explicitly tapped a file to open it.
       lastProcessedUrlRef.current = url;
+      // Paint the loading screen before the read so the previously open
+      // document/picker doesn't linger when the read is fast.
+      beginLoading();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       await loadFile(url, fileName ?? undefined, payload?.content ?? null);
     };
 
@@ -110,7 +115,7 @@ function AppContent() {
     return () => {
       subscription.remove();
     };
-  }, [loadFile]);
+  }, [loadFile, beginLoading]);
 
   // Hardware back button: when a document is open (content) or the error
   // screen is showing, go back to the "Select Markdown File" picker instead
@@ -149,6 +154,14 @@ function AppContent() {
       const asset = result.assets[0];
       const uri = asset.uri;
       const name = asset.name || null;
+
+      // Flip into the loading state synchronously and yield one frame so the
+      // LoadingScreen actually paints before the (potentially synchronous/fast)
+      // read inside loadFile runs. Without this, React batches the isLoading
+      // and content updates into a single render and the loading screen never
+      // shows, leaving the old picker/content visible until the read finishes.
+      beginLoading();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
       await loadFile(uri, name ?? undefined);
     } catch (err: unknown) {
