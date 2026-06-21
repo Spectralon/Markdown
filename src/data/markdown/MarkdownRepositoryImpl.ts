@@ -1,0 +1,114 @@
+/**
+ * MarkdownRepositoryImpl — concrete `MarkdownRepository` (domain port).
+ *
+ * Orchestrates the four data sources into the domain port surface, relocating —
+ * without altering — the I/O that lived in `store/markdownStore.ts` (`loadFile`)
+ * and `App.tsx` (cold-start probe, hot-start emitter, document picker).
+ *
+ * The CRITICAL invariant (ARCHITECTURE.md §7 Phase B ⚠️) is the `read` fallback
+ * order, reproduced EXACTLY from `store/markdownStore.ts` `loadFile`:
+ *
+ *   1. preReadContent (hot-start payload fast path)   -> use directly
+ *   2. IntentModule.getContent()                      -> use if truthy
+ *   3. IntentModule.readFileContent(uri)              -> use if callable
+ *   4. expo-file-system/legacy copy+read              -> last resort
+ *
+ * Filename derivation also matches the legacy behavior (`name || null`).
+ */
+import type {
+  MarkdownDocument,
+  MarkdownRepository,
+  OpenFileRequest,
+} from "@/domain";
+
+import {
+  IntentMarkdownDataSource,
+  type NewIntentPayload,
+} from "./IntentMarkdownDataSource";
+import { FileSystemDataSource } from "./FileSystemDataSource";
+import { DocumentPickerDataSource } from "./DocumentPickerDataSource";
+import { LinkingDataSource } from "./LinkingDataSource";
+
+export class MarkdownRepositoryImpl implements MarkdownRepository {
+  constructor(
+    private readonly intent: IntentMarkdownDataSource,
+    private readonly fileSystem: FileSystemDataSource,
+    private readonly picker: DocumentPickerDataSource,
+    private readonly linking: LinkingDataSource,
+  ) {}
+
+  /**
+   * Cold start: native IntentModule URL first, expo-linking fallback — exactly
+   * the resolution order in legacy `App.tsx` (`handleDeepLink`).
+   */
+  async getInitialIntentUrl(): Promise<string | null> {
+    let initialUrl: string | null = await this.intent.getInitialURL();
+
+    // Fallback to expo-linking if the native module didn't return a URL.
+    if (!initialUrl) {
+      initialUrl = await this.linking.getInitialURL();
+    }
+
+    return initialUrl;
+  }
+
+  /**
+   * Read a document, reproducing the legacy `loadFile` fallback chain verbatim.
+   * The `fileName` of the returned document is `req.name || null`, identical to
+   * the `name || null` the legacy store wrote into state on every branch.
+   */
+  async read(req: OpenFileRequest): Promise<MarkdownDocument> {
+    const { uri, name, preReadContent } = req;
+    const fileName = name ?? null;
+
+    // 1. Hot-start payload fast path: caller already has freshly-read content.
+    if (preReadContent != null && preReadContent.length > 0) {
+      return { content: preReadContent, fileName };
+    }
+
+    // 2. Native pre-read content (IntentModule.getContent).
+    const nativeContent = await this.intent.getContent();
+    if (nativeContent) {
+      return { content: nativeContent, fileName };
+    }
+
+    // 3. Native readFileContent (may work for some URIs).
+    if (this.intent.canReadFileContent()) {
+      const content = await this.intent.readFileContent(uri);
+      return { content, fileName };
+    }
+
+    // 4. Last resort: expo-file-system/legacy copy + read.
+    const content = await this.fileSystem.copyAndRead(uri, name);
+    return { content, fileName };
+  }
+
+  /**
+   * Hot start: subscribe to the native `onNewMarkdownIntent` event and adapt the
+   * raw payload into an `OpenFileRequest`. Mirrors the legacy `handleNewIntent`:
+   *   - drop events without a `uri`,
+   *   - derive name as `payload.name || url.split('/').pop() || null`,
+   *   - forward `payload.content` as the preReadContent fast path.
+   * Returns an unsubscribe function.
+   */
+  subscribeToNewIntents(listener: (req: OpenFileRequest) => void): () => void {
+    return this.intent.subscribeToNewIntents((payload: NewIntentPayload) => {
+      const url = payload?.uri;
+      if (!url) return;
+
+      const fileName = payload?.name || url.split("/").pop() || null;
+      console.log("[DeepLink] Hot start event:", url, "as", fileName);
+
+      listener({
+        uri: url,
+        name: fileName,
+        preReadContent: payload?.content ?? null,
+      });
+    });
+  }
+
+  /** File picker. Delegates to expo-document-picker; null when cancelled. */
+  pickFile(): Promise<OpenFileRequest | null> {
+    return this.picker.pick();
+  }
+}
