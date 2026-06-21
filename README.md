@@ -1,6 +1,6 @@
 # Markdown - React Native Markdown Viewer
 
-A cross-platform mobile application built with Expo/React Native for viewing Markdown files on Android devices. The app supports opening local `.md` files via the system file picker or deep links (e.g., when tapping a Markdown file from another app). It features dark/light mode theming, syntax-highlighted code blocks, GitHub-style Mermaid diagram rendering, and persistent theme preferences.
+A cross-platform mobile application built with Expo/React Native for viewing Markdown files on Android devices. The app supports opening local `.md` files via the system file picker or deep links (e.g., when tapping a Markdown file from another app). It features dark/light mode theming, syntax-highlighted code blocks, GitHub-style Mermaid diagram rendering, native raw/inline HTML rendering (sanitized GitHub-style HTML mapped to real RN components — not a generic WebView — including `<details>` collapsibles and inline `<svg>`), and persistent theme preferences.
 
 The codebase follows a layered, SOLID/GRASP-oriented architecture (domain / data / presentation / app) under `src/`. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full design, layer responsibilities, dependency rules, and the file-move history from the original flat structure.
 
@@ -10,6 +10,8 @@ The codebase follows a layered, SOLID/GRASP-oriented architecture (domain / data
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
 - [Mermaid Diagrams](#mermaid-diagrams)
+- [HTML Rendering](#html-rendering)
+- [Emoji Shortcodes](#emoji-shortcodes)
 - [Dependencies](#dependencies)
 - [System Requirements](#system-requirements)
 - [Getting Started](#getting-started)
@@ -42,6 +44,8 @@ The codebase follows a layered, SOLID/GRASP-oriented architecture (domain / data
 - Support for deep links (open `.md` files directly from file managers, email, messaging apps)
 - Syntax-highlighted code blocks using Prism.js themes
 - GitHub-style Mermaid diagram rendering: fenced ` ```mermaid ` blocks render as actual diagrams (theme-aware light/dark), fully offline via a bundled `mermaid` build, with graceful fallback to the raw code + error message on parse failure
+- Native raw/inline HTML rendering: GitHub-style HTML in markdown (e.g. `<p align>`, `<br>`, `<b>/<i>/<code>/<sub>/<sup>/<span>`, `<a href>`, `<img>`, `<h1..h6>`, lists, `<details>`/`<summary>` collapsibles, and inline `<svg>`) is parsed, sanitized, and mapped to real React Native components (theme-aware) instead of showing as literal tags — so patterns like `### Flowchart [ <a>docs</a> - <a>live editor</a> ]` render with working tappable anchors. Images and badges load reliably (SVG via `react-native-svg`, raster with a visible error placeholder instead of an endless spinner), shields.io/GitHub badges are tappable, and `<details>`/`<summary>` is a real collapsible with the summary acting as the clickable header
+- GitHub-style `:emoji:` shortcodes (e.g. `:trophy:` → 🏆, `:rocket:` → 🚀) are replaced with their Unicode emoji in rendered text, while code blocks and URLs are left untouched
 - In-document anchor links: tapping a Table-of-Contents link such as `[Features](#features)` scrolls the view to the matching heading (GitHub-style slugs); external `http(s)`/`mailto` links still open in the browser
 - Dark/Light/Auto theme mode with persistent preferences via AsyncStorage
 - Responsive layout that adapts to different screen sizes and orientations
@@ -101,6 +105,8 @@ Markdown/
 │   │   ├── entities/                # MarkdownDocument, OpenFileRequest
 │   │   ├── value-objects/           # ThemeMode (+ nextMode), HeadingSlug (slugify)
 │   │   ├── services/                # themeResolution, markdownAst (extractText), mermaid (+ mermaid.test.ts)
+│   │   │   ├── html/                # parseHtmlToNodes, sanitize, attr/href/src/svg/isSvgUrl/githubRawUrl helpers (+ *.test.ts)
+│   │   │   └── emoji.ts             # :shortcode: → Unicode emoji (replaceEmojiShortcodes) (+ emoji.test.ts)
 │   │   ├── repositories/            # Repository interfaces (ports): MarkdownRepository, ThemeRepository
 │   │   └── usecases/                # LoadMarkdown, ResolveInitialIntent, ToggleTheme, LoadTheme
 │   │
@@ -110,7 +116,7 @@ Markdown/
 │   │
 │   ├── presentation/                # UI layer
 │   │   ├── screens/                 # ViewerScreen, ErrorScreen, PickerScreen
-│   │   ├── components/              # ThemeToggle, LoadingScreen, markdown/ (MarkdownViewer, MermaidDiagram, mermaidSource.generated.ts)
+│   │   ├── components/              # ThemeToggle, LoadingScreen, markdown/ (MarkdownViewer, MermaidDiagram, mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
 │   │   ├── hooks/                   # useTheme, useFileIntents, useBackToPickerHandler, usePickFile
 │   │   ├── state/                   # Zustand stores: markdownStore, themeStore (delegate I/O to use-cases)
 │   │   └── theme/                   # palettes.ts (dark/light color schemes)
@@ -174,6 +180,36 @@ npm run inline:mermaid
 
 > **Tradeoff**: the inlined source adds ~3.27 MB to the JS bundle (the Android Hermes bundle is ~8.8 MB). In tests the generated file is swapped for the lightweight [`test-support/mermaidSourceStub.ts`](test-support/mermaidSourceStub.ts). Only mermaid's prebuilt `dist` bundle is consumed/inlined — `mermaid` is never imported into the React Native module graph. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §10 "Mermaid Diagram Rendering" for the full rationale.
 
+## HTML Rendering
+
+Raw and inline HTML inside Markdown is rendered **natively** — parsed, sanitized, and mapped to real React Native components — rather than handed to a generic WebView. This makes GitHub-style HTML render properly (theme-aware) instead of leaking literal tags into the text.
+
+[`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) passes a memoized `MarkdownIt({ typographer, linkify, html: true })`, adds `html_block` + `html_inline` rules, and applies a `textgroup` fragment-rejoin that reconstructs inline tags split across tokens. The HTML is parsed by [`htmlparser2`](https://github.com/fb55/htmlparser2) into a serializable node tree (pure helper [`parseHtmlToNodes`](src/domain/services/html/htmlNodes.ts)), sanitized against an allow-list ([`htmlSanitize.ts`](src/domain/services/html/htmlSanitize.ts)), then walked by [`HtmlRenderer.tsx`](src/presentation/components/markdown/html/HtmlRenderer.tsx) which maps each node to a native component.
+
+| Tag                                                                  | Renders as                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<p>` (incl. `align`)                                                | Themed paragraph block, honoring `align`                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `<br>`                                                               | Line break                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `<b>`/`<strong>`, `<i>`/`<em>`, `<code>`, `<sub>`, `<sup>`, `<span>` | Inline-styled `Text` runs                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `<a href>`                                                           | Tappable link reusing existing behavior: anchor `#...` scrolls to heading, external opens in browser (`markdown-link-<slug>` testID)                                                                                                                                                                                                                                                                                                        |
+| `<img>`                                                              | Loads via the shared [`MarkdownImage.tsx`](src/presentation/components/markdown/html/MarkdownImage.tsx) (through [`HtmlImage.tsx`](src/presentation/components/markdown/html/HtmlImage.tsx)): SVG URLs via `SvgUri`, raster with a loading→loaded→error state machine + visible error placeholder, GitHub `/blob/` rewritten to raw, nested `<a><img>` badges tappable; relative/unresolvable `src` → `alt` (`markdown-html-image-<index>`) |
+| `<details>`/`<summary>`                                              | Tap-to-expand collapsible via [`Collapsible.tsx`](src/presentation/components/markdown/html/Collapsible.tsx); `<summary>` is the always-visible clickable header (GitHub semantics) with a rotating caret, honoring `open` (`markdown-details-<index>`, `markdown-summary-<index>`)                                                                                                                                                         |
+| `<svg>` (inline)                                                     | Rendered by [`HtmlSvg.tsx`](src/presentation/components/markdown/html/HtmlSvg.tsx) via `react-native-svg` `SvgXml`, with a WebView fallback for complex SVG (`markdown-svg-<index>`)                                                                                                                                                                                                                                                        |
+| `<h1>`–`<h6>`                                                        | Headings registered for anchor-scroll                                                                                                                                                                                                                                                                                                                                                                                                       |
+| lists                                                                | Native list rendering                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+**Security**: the sanitizer is an allow-list — it blocks `script`/`style`/`iframe`/`object`/`embed`/`form` (and more), strips all `on*` event handlers, and rejects `javascript:`/`file:`/`data:`/`vbscript:` URLs. This is unit-tested with a `</script>` + `javascript:` regression in [`htmlSanitize.test.ts`](src/domain/services/html/htmlSanitize.test.ts).
+
+**Images & badges** are rendered by a single shared component, [`MarkdownImage.tsx`](src/presentation/components/markdown/html/MarkdownImage.tsx), used by **both** the HTML `<img>` path and a Markdown `image`-rule override in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) (so the two never drift; they share one `markdown-html-image-<index>` counter). SVG URLs — detected by the pure helper [`isSvgUrl.ts`](src/domain/services/html/isSvgUrl.ts) — render through `react-native-svg`'s `SvgUri` with a WebView fallback; raster images run a `loading → loaded → error` state machine with a default width + `aspectRatio` (never 0×0), a spinner while loading, and a **visible error placeholder** instead of an endless spinner (this fixes shields.io badges and broken URLs). GitHub `…/blob/…` URLs are rewritten to `raw.githubusercontent.com` by the pure helper [`githubRawUrl.ts`](src/domain/services/html/githubRawUrl.ts), and nested badges (`[![alt](img)](link)` / `<a><img></a>`) wrap the image in a `Pressable` that opens the link.
+
+The pure parse/sanitize/attr/href/svg/`isSvgUrl`/`githubRawUrl` helpers live (and are unit-tested) under [`src/domain/services/html/`](src/domain/services/html); the presentation components live under [`src/presentation/components/markdown/html/`](src/presentation/components/markdown/html). See [`ARCHITECTURE.md`](ARCHITECTURE.md) §11 "Raw/Inline HTML Rendering" (incl. §11.13 image subsystem) for the full rationale.
+
+## Emoji Shortcodes
+
+GitHub-style `:emoji:` shortcodes are replaced with their Unicode emoji in rendered text — e.g. `:trophy:` → 🏆, `:rocket:` → 🚀, `:white_check_mark:` → ✅, `:warning:` → ⚠️. The pure helper [`replaceEmojiShortcodes`](src/domain/services/emoji.ts) (backed by an `EMOJI_SHORTCODES` map, regex `/:([a-z0-9_+-]+):/gi`) leaves **unknown** codes intact, and is unit-tested in [`emoji.test.ts`](src/domain/services/emoji.test.ts).
+
+It is wired into [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) as a markdown-it **core ruler** that only mutates `text` tokens, so fenced/inline code and URLs are guaranteed untouched (the HTML path threads an `inCode` flag for the same guarantee). See [`ARCHITECTURE.md`](ARCHITECTURE.md) §12 "Emoji Shortcodes".
+
 ## Dependencies
 
 ### Production Dependencies
@@ -196,6 +232,8 @@ npm run inline:mermaid
 | `@react-native-async-storage/async-storage` | ^3.1.1   | Persistent storage for theme preferences                                                             |
 | `react-native-webview`                      | ^13.16.1 | WebView host for rendering Mermaid diagrams (Expo SDK 56-pinned)                                     |
 | `mermaid`                                   | 11.15.0  | Diagram engine (exact pin); only its `dist` bundle is inlined, not imported into the RN module graph |
+| `htmlparser2`                               | 9.1.0    | Pure-JS (Hermes-safe) HTML parser for native raw/inline HTML rendering                               |
+| `react-native-svg`                          | 15.15.4  | Renders inline `<svg>` via `SvgXml` and remote SVG images/badges via `SvgUri` (Expo SDK 56-pinned)   |
 | `punycode`                                  | ^2.3.1   | Polyfill for Node.js core module (required by markdown-it)                                           |
 
 ### Development Dependencies
@@ -487,15 +525,16 @@ adb -s emulator-5554 logcat -s ru.specter.markdown:R Detox:I *:S
 
 Decide which layer your change belongs to before writing code. The dependency rule is strict: `presentation → app → domain ← data`. Never import React/React Native/Expo from `domain`, and never import `data` from `presentation` (go through the `app` container / use-cases instead).
 
-| You want to...                                         | Put it in                                                                                                                                                    |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Add a pure rule, entity, or value object               | `src/domain/{entities,value-objects,services}/`                                                                                                              |
-| Add an application operation (orchestrate I/O + rules) | `src/domain/usecases/` as a use-case class                                                                                                                   |
-| Define a new external capability the app needs         | `src/domain/repositories/` (a port interface)                                                                                                                |
-| Implement a port against Expo/native/storage           | `src/data/<feature>/` and wire it in `src/app/container.ts`                                                                                                  |
-| Add UI (screen, component, hook, Zustand slice)        | `src/presentation/{screens,components,hooks,state}/`                                                                                                         |
-| Render a new fenced-block type (like Mermaid)          | Add a fence rule in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx); keep pure parse/build helpers in `src/domain/services/` |
-| Change app wiring / composition                        | `src/app/App.tsx`, `src/app/container.ts`                                                                                                                    |
+| You want to...                                         | Put it in                                                                                                                                                                                                                  |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add a pure rule, entity, or value object               | `src/domain/{entities,value-objects,services}/`                                                                                                                                                                            |
+| Add an application operation (orchestrate I/O + rules) | `src/domain/usecases/` as a use-case class                                                                                                                                                                                 |
+| Define a new external capability the app needs         | `src/domain/repositories/` (a port interface)                                                                                                                                                                              |
+| Implement a port against Expo/native/storage           | `src/data/<feature>/` and wire it in `src/app/container.ts`                                                                                                                                                                |
+| Add UI (screen, component, hook, Zustand slice)        | `src/presentation/{screens,components,hooks,state}/`                                                                                                                                                                       |
+| Render a new fenced-block type (like Mermaid)          | Add a fence rule in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx); keep pure parse/build helpers in `src/domain/services/`                                                               |
+| Support a new raw/inline HTML tag                      | Add it to the sanitizer allow-list in [`htmlSanitize.ts`](src/domain/services/html/htmlSanitize.ts), then map it to a native component in [`HtmlRenderer.tsx`](src/presentation/components/markdown/html/HtmlRenderer.tsx) |
+| Change app wiring / composition                        | `src/app/App.tsx`, `src/app/container.ts`                                                                                                                                                                                  |
 
 Import across layers using the `@/*` alias, e.g. `import { LoadMarkdownUseCase } from "@/domain";`.
 

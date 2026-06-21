@@ -17,13 +17,16 @@
  * `useFileIntents` (owned by `App`).
  */
 import { useEffect, type MutableRefObject } from "react";
-import { BackHandler } from "react-native";
+import { BackHandler, Platform } from "react-native";
 
 import { useMarkdownStore } from "@/presentation/state/markdownStore";
 
 interface UseBackToPickerHandlerOptions {
   lastProcessedUrlRef: MutableRefObject<string | null>;
 }
+
+/** Marker on the history state so we only handle our own pushed entry. */
+const HISTORY_MARKER = "markdown-viewer-open";
 
 export function useBackToPickerHandler({
   lastProcessedUrlRef,
@@ -32,7 +35,14 @@ export function useBackToPickerHandler({
   const error = useMarkdownStore((s) => s.error);
   const clearContent = useMarkdownStore((s) => s.clearContent);
 
+  // --- Native (Android) hardware Back ---------------------------------------
+  // `hardwareBackPress` never fires on web, so this effect is native-only. The
+  // behavior here is byte-for-byte the legacy handler; native is unchanged.
   useEffect(() => {
+    if (Platform.OS === "web") {
+      return;
+    }
+
     const onBackPress = () => {
       if (content || error) {
         clearContent();
@@ -50,6 +60,37 @@ export function useBackToPickerHandler({
 
     return () => {
       subscription.remove();
+    };
+  }, [content, error, clearContent, lastProcessedUrlRef]);
+
+  // --- Web browser Back button ----------------------------------------------
+  // The browser Back button emits `popstate`, not `hardwareBackPress`. When the
+  // viewer/error screen is showing we push a history entry on entry; a `popstate`
+  // (Back) then returns to the picker by clearing content — mirroring native.
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") {
+      return;
+    }
+
+    const showingViewer = Boolean(content || error);
+    if (!showingViewer) {
+      return;
+    }
+
+    // Push a dedicated history entry so the next Back returns to the picker
+    // instead of leaving the app. Only push once per viewer entry.
+    if (window.history.state?.marker !== HISTORY_MARKER) {
+      window.history.pushState({ marker: HISTORY_MARKER }, "");
+    }
+
+    const onPopState = () => {
+      clearContent();
+      lastProcessedUrlRef.current = null;
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
     };
   }, [content, error, clearContent, lastProcessedUrlRef]);
 }

@@ -1,0 +1,144 @@
+import path from "node:path";
+import { test, expect, type Page, type ConsoleMessage } from "@playwright/test";
+
+/**
+ * Web (RN-web / Expo) end-to-end smoke + interaction suite.
+ *
+ * Verifies the browser build of the Markdown viewer that was just made
+ * web-compatible. Runs against the live Expo web dev server on :8084
+ * (see playwright.config.ts). RN-web renders `testID` as the `data-testid`
+ * DOM attribute, so we key off `[data-testid="..."]` plus accessible text.
+ *
+ * The web document picker (DocumentPickerDataSource.web.ts) creates a transient
+ * `<input type="file">`, appends it to <body>, and calls `.click()`. That click
+ * surfaces in Playwright as a `filechooser` event, which we intercept to feed
+ * the `test.md` fixture without touching a native OS dialog.
+ */
+
+const FIXTURE = path.resolve(__dirname, "..", "test.md");
+
+// Stable strings present in test.md (headings rendered as plain text on web).
+const PICKER_TEXT = "Select Markdown File";
+
+/** Attach pageerror + console-error capture. Returns a getter for collected errors. */
+function captureErrors(page: Page): () => string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => {
+    errors.push(`pageerror: ${err.message}`);
+  });
+  page.on("console", (msg: ConsoleMessage) => {
+    if (msg.type() === "error") {
+      errors.push(`console.error: ${msg.text()}`);
+    }
+  });
+  return () => errors;
+}
+
+/**
+ * Open the picker and supply the fixture file via the filechooser the RN web
+ * picker triggers. Returns once the viewer has rendered.
+ */
+async function openFixture(page: Page): Promise<void> {
+  const selectBtn = page.locator('[data-testid="app-select-file-btn"]');
+  await expect(selectBtn).toBeVisible();
+
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    selectBtn.click(),
+  ]);
+  await chooser.setFiles(FIXTURE);
+
+  await expect(page.locator('[data-testid="markdown-viewer"]')).toBeVisible();
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+});
+
+test("app boots without page errors or uncaught console errors", async ({
+  page,
+}) => {
+  const getErrors = captureErrors(page);
+  // Reload under capture so we catch load-time errors (regression guard for the
+  // old `Cannot read properties of undefined (reading 'copyAsync')` crash).
+  await page.reload();
+  await expect(page.locator('[data-testid="app-root"]')).toBeVisible();
+  await page.waitForTimeout(500);
+
+  expect(getErrors(), getErrors().join("\n")).toEqual([]);
+});
+
+test("picker screen shows the Select Markdown File control", async ({
+  page,
+}) => {
+  const selectBtn = page.locator('[data-testid="app-select-file-btn"]');
+  await expect(selectBtn).toBeVisible();
+  await expect(selectBtn).toContainText(PICKER_TEXT);
+});
+
+test("selecting test.md navigates to the viewer and renders content", async ({
+  page,
+}) => {
+  const getErrors = captureErrors(page);
+
+  await openFixture(page);
+
+  const viewer = page.locator('[data-testid="markdown-viewer"]');
+  // Headings / text from test.md.
+  await expect(viewer).toContainText("Mermaid Diagram");
+  await expect(viewer).toContainText("Features");
+  await expect(viewer).toContainText("HTML Rendering");
+
+  // No errors surfaced during the open + render.
+  expect(getErrors(), getErrors().join("\n")).toEqual([]);
+});
+
+test("mermaid diagram renders via DOM", async ({ page }) => {
+  await openFixture(page);
+
+  // MermaidDiagram.web renders an <svg> produced by mermaid into the DOM.
+  // mermaid assigns ids prefixed with "mermaid" and emits an <svg> element.
+  const mermaidSvg = page
+    .locator('[data-testid="markdown-viewer"] svg')
+    .first();
+  await expect(mermaidSvg).toBeVisible({ timeout: 20_000 });
+});
+
+test("theme toggle changes the theme (background changes)", async ({
+  page,
+}) => {
+  const root = page.locator('[data-testid="app-root"]');
+  await expect(root).toBeVisible();
+
+  const toggle = page.locator('[data-testid="theme-toggle"]');
+  await expect(toggle).toBeVisible();
+
+  const bgOf = () =>
+    root.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+  const initial = await bgOf();
+
+  // Cycle theme (auto -> dark -> light ...). Click until the background changes
+  // (the auto resolution may already match the current scheme, so up to 2 clicks).
+  let changed = false;
+  for (let i = 0; i < 2 && !changed; i += 1) {
+    await toggle.click();
+    await page.waitForTimeout(300);
+    changed = (await bgOf()) !== initial;
+  }
+
+  expect(changed, "root background should change after toggling theme").toBe(
+    true,
+  );
+});
+
+test("browser Back returns from viewer to picker", async ({ page }) => {
+  await openFixture(page);
+  await expect(page.locator('[data-testid="markdown-viewer"]')).toBeVisible();
+
+  await page.goBack();
+
+  const selectBtn = page.locator('[data-testid="app-select-file-btn"]');
+  await expect(selectBtn).toBeVisible();
+  await expect(selectBtn).toContainText(PICKER_TEXT);
+});

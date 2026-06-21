@@ -15,6 +15,8 @@
  *
  * Filename derivation also matches the legacy behavior (`name || null`).
  */
+import { Platform } from "react-native";
+
 import type {
   MarkdownDocument,
   MarkdownRepository,
@@ -28,6 +30,32 @@ import {
 import { FileSystemDataSource } from "./FileSystemDataSource";
 import { DocumentPickerDataSource } from "./DocumentPickerDataSource";
 import { LinkingDataSource } from "./LinkingDataSource";
+
+/**
+ * WEB only: decide whether a `Linking.getInitialURL()` result is an actual
+ * markdown deep link rather than the app's own page URL. We accept a URL when
+ * its path ends in a markdown extension, or it carries a `?file=`/`?url=` query
+ * param that points at a markdown document (the deep-link shape the app could
+ * be launched with on web). A bare origin like `http://localhost:8082/` → false.
+ */
+function isWebMarkdownDeepLink(rawUrl: string): boolean {
+  const mdExt = /\.(md|markdown|mdown|mkd)(?:$|[?#])/i;
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    // Non-absolute/odd URL — treat a bare `.md`-looking string as a deep link.
+    return mdExt.test(rawUrl);
+  }
+
+  if (mdExt.test(url.pathname)) {
+    return true;
+  }
+
+  const param =
+    url.searchParams.get("file") ?? url.searchParams.get("url") ?? "";
+  return param.length > 0 && (mdExt.test(param) || /^https?:\/\//i.test(param));
+}
 
 export class MarkdownRepositoryImpl implements MarkdownRepository {
   constructor(
@@ -49,6 +77,21 @@ export class MarkdownRepositoryImpl implements MarkdownRepository {
       initialUrl = await this.linking.getInitialURL();
     }
 
+    // WEB: `Linking.getInitialURL()` ALWAYS returns the app's own page URL
+    // (e.g. `http://localhost:8082/`), which is NOT a markdown deep link. If we
+    // forwarded it the cold-start probe would `fetch()` the app's own HTML page
+    // (failing / hanging) and delay the picker. Only treat a web URL as a deep
+    // link when it actually points at a markdown document; otherwise return null
+    // so the probe resolves to "no pending intent" and drops straight to the
+    // picker. Native is unchanged (returns the native intent / linking URL).
+    if (
+      Platform.OS === "web" &&
+      initialUrl &&
+      !isWebMarkdownDeepLink(initialUrl)
+    ) {
+      return null;
+    }
+
     return initialUrl;
   }
 
@@ -62,8 +105,22 @@ export class MarkdownRepositoryImpl implements MarkdownRepository {
     const fileName = name ?? null;
 
     // 1. Hot-start payload fast path: caller already has freshly-read content.
+    // On web this is also the picker's path (the File API content is read
+    // up-front in `DocumentPickerDataSource.web.ts` and forwarded here).
     if (preReadContent != null && preReadContent.length > 0) {
       return { content: preReadContent, fileName };
+    }
+
+    // WEB: the native steps below (IntentModule.getContent /
+    // readFileContent) reference native modules that don't exist on web and
+    // would otherwise fall through to `FileSystemDataSource.copyAndRead`. On
+    // web the only remaining sources are the picker (handled above via
+    // preReadContent) and remote http(s) markdown URLs (fetched here). Skip
+    // straight to the filesystem data source, whose web branch fetches http(s)
+    // and throws a clear error for unsupported local URIs.
+    if (Platform.OS === "web") {
+      const content = await this.fileSystem.copyAndRead(uri, name);
+      return { content, fileName };
     }
 
     // 2. Native pre-read content (IntentModule.getContent).

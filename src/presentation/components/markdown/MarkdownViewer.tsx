@@ -19,7 +19,7 @@
  * routing (Linking.openURL) — i.e. view-local navigation of the rendered doc.
  * Data fetching / store I/O is NOT here (it lives in the store/hooks/use-cases).
  */
-import React, { useCallback, useRef } from "react";
+import React, { useCallback, useMemo, useRef } from "react";
 import {
   LayoutChangeEvent,
   Linking,
@@ -27,15 +27,23 @@ import {
   Text as RNText,
   View as RNView,
 } from "react-native";
-import Markdown, { renderRules } from "react-native-markdown-display";
+import Markdown, { renderRules, MarkdownIt } from "react-native-markdown-display";
 import { Highlight, themes } from "prism-react-renderer";
 
-import { slugify, extractText, isMermaidFence } from "@/domain";
+import {
+  slugify,
+  extractText,
+  isMermaidFence,
+  parseAndSanitizeHtml,
+  replaceEmojiShortcodes,
+} from "@/domain";
 
 import { useTheme } from "@/presentation/hooks/useTheme";
 import { darkTokenColors, lightTokenColors } from "./prismTokenColors";
 import { createMarkdownStyles } from "./markdownStyles";
 import MermaidDiagram from "./MermaidDiagram";
+import HtmlRenderer, { type HtmlCounters } from "./html/HtmlRenderer";
+import MarkdownImage from "./html/MarkdownImage";
 
 // Custom fence (code block with language) renderer with prism syntax highlighting
 const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
@@ -104,6 +112,13 @@ const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
   };
 };
 
+/** Parse a markdown image dimension attr (e.g. `width="120"`) → px or undefined. */
+const parseImageDimension = (raw: unknown): number | undefined => {
+  if (typeof raw !== "string") return undefined;
+  const n = parseInt(raw.replace(/px$/i, ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
 interface MarkdownViewerProps {
   content: string;
 }
@@ -130,6 +145,55 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   // follow markdown-it token order (0, 1, 2, …) across re-renders.
   const mermaidIndexRef = useRef(0);
   mermaidIndexRef.current = 0;
+
+  // markdown-it instance WITH `html: true` so raw/inline HTML produces
+  // `html_block`/`html_inline` tokens (the stock lib instance omits `html`).
+  // Same options the library uses otherwise (typographer + linkify). Memoized:
+  // building markdown-it is not free and must not churn on every render.
+  const md = useMemo(() => {
+    const instance = MarkdownIt({
+      typographer: true,
+      linkify: true,
+      html: true,
+    });
+    // Emoji shortcode transform (Fix 3): run as a core rule AFTER inline
+    // parsing so we only touch `text` tokens. `code_inline`, fences and link
+    // destinations are SEPARATE token types (never `text`), so code spans and
+    // URLs are left untouched — only visible prose gets `:shortcode:` → glyph.
+    instance.core.ruler.push("emoji_shortcodes", (state: any) => {
+      for (const blockToken of state.tokens) {
+        if (blockToken.type !== "inline" || !blockToken.children) continue;
+        for (const token of blockToken.children) {
+          if (token.type === "text" && typeof token.content === "string") {
+            token.content = replaceEmojiShortcodes(token.content);
+          }
+        }
+      }
+    });
+    return instance;
+  }, []);
+
+  // Per-document, per-render index counters for HTML testIDs (mirrors the
+  // mermaid counter). Reset at the top of each render so indices follow token
+  // order deterministically.
+  const htmlCountersRef = useRef<HtmlCounters>({ details: 0, image: 0, svg: 0 });
+  htmlCountersRef.current.details = 0;
+  htmlCountersRef.current.image = 0;
+  htmlCountersRef.current.svg = 0;
+
+  // Side effect used by HtmlRenderer anchors when handleLinkPress signals an
+  // external open — identical to the Markdown `link` rule's behaviour.
+  const openExternal = useCallback((href: string) => {
+    Linking.openURL(href).catch(() => {
+      // Ignore unsupported/invalid external URLs.
+    });
+  }, []);
+
+  // HtmlRenderer headings (C10) register their Y offset under the SAME registry
+  // the native heading rules use, so in-document anchors target them too.
+  const registerHeading = useCallback((slug: string, y: number) => {
+    if (slug) headingPositionsRef.current[slug] = y;
+  }, []);
 
   // Wrap the existing Prism fence renderer: mermaid fences become a
   // <MermaidDiagram/>; every other language falls through UNCHANGED.
@@ -204,6 +268,35 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
     return true;
   }, []);
 
+  // Render a raw HTML fragment string through the sanitizing pipeline + the
+  // native HtmlRenderer. `inline` controls block-vs-inline rendering context.
+  const renderHtml = useCallback(
+    (raw: string, inline: boolean, key: string) => {
+      const nodes = parseAndSanitizeHtml(raw);
+      if (nodes.length === 0) return null;
+      return (
+        <HtmlRenderer
+          key={key}
+          nodes={nodes}
+          inline={inline}
+          colors={colors}
+          onLinkPress={handleLinkPress}
+          openExternal={openExternal}
+          registerHeading={registerHeading}
+          counters={htmlCountersRef.current}
+          headingStyles={markdownStyles as any}
+        />
+      );
+    },
+    [
+      colors,
+      handleLinkPress,
+      openExternal,
+      registerHeading,
+      markdownStyles,
+    ],
+  );
+
   const customRenderRules = {
     ...renderRules,
     fence: fenceRule,
@@ -213,6 +306,70 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
     heading4: makeHeadingRule(4),
     heading5: makeHeadingRule(5),
     heading6: makeHeadingRule(6),
+    // Block-level raw HTML (`<p align>`, `<details>`, `<svg>`, …). One token =
+    // one balanced fragment → parse + render as a block.
+    html_block: (node: any) => renderHtml(node.content ?? "", false, node.key),
+    // Inline raw HTML arriving as a STANDALONE token (e.g. an `<img>` not inside
+    // an inline run). The contiguous open/close+text case (C11) is rejoined in
+    // `textgroup` below; this is the defensive single-token path.
+    html_inline: (node: any) => renderHtml(node.content ?? "", true, node.key),
+    // §11.8 fragment-rejoin: inside an inline run (heading/paragraph), markdown-it
+    // emits `<a>`/`</a>` as SEPARATE `html_inline` tokens interleaved with text.
+    // The library flattens them into sibling children of a `textgroup`. When any
+    // sibling is raw HTML, concatenate the whole run's `content` back into ONE
+    // HTML string and parse it once so links/anchors re-balance correctly. When
+    // there is no raw HTML, fall through to the stock textgroup rendering.
+    textgroup: (
+      node: any,
+      children: React.ReactNode[],
+      _parent: any,
+      styles: Record<string, any>,
+    ) => {
+      const kids: any[] = node.children ?? [];
+      const hasHtml = kids.some((c) => c?.type === "html_inline");
+      if (!hasHtml) {
+        return (
+          <RNText
+            key={node.key}
+            style={[styles.textgroup as any, { color: colors.primaryText }]}
+          >
+            {children}
+          </RNText>
+        );
+      }
+      const rejoined = kids
+        .map((c) => (typeof c?.content === "string" ? c.content : ""))
+        .join("");
+      // Inline HTML run: thread the active theme color onto the wrapping Text so
+      // HTML text isn't stuck on the library's default black (Fix 2).
+      return (
+        <RNText
+          key={node.key}
+          style={[styles.textgroup as any, { color: colors.primaryText }]}
+        >
+          {renderHtml(rejoined, true, `${node.key}-html`)}
+        </RNText>
+      );
+    },
+    // Markdown image `![alt](src)`. Delegates to the SHARED `MarkdownImage`
+    // component so native markdown images render with IDENTICAL logic to HTML
+    // `<img>` (SVG via SvgUri, raster state machine, github /blob/ rewrite,
+    // visible error placeholder). Same `markdown-html-image-<index>` testID,
+    // index drawn from the shared per-render counter (Fix 4/5).
+    image: (node: any) => {
+      const index = htmlCountersRef.current.image++;
+      const attrs = node.attributes ?? {};
+      return (
+        <MarkdownImage
+          key={node.key}
+          src={attrs.src ?? ""}
+          alt={attrs.alt}
+          width={parseImageDimension(attrs.width)}
+          height={parseImageDimension(attrs.height)}
+          index={index}
+        />
+      );
+    },
     link: (
       node: any,
       children: React.ReactNode[],
@@ -220,6 +377,29 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
       styles: Record<string, any>,
     ) => {
       const href: string = node.attributes?.href ?? "";
+      // Nested badge `[![alt](img)](link)` (Fix 4): the link's sole child is an
+      // image token. Render the SHARED image component AS the pressable so the
+      // whole badge image opens the external link (an Image can't live inside a
+      // pressable Text). Index drawn from the shared per-render counter.
+      const kids: any[] = node.children ?? [];
+      if (kids.length === 1 && kids[0]?.type === "image") {
+        const imgAttrs = kids[0].attributes ?? {};
+        const index = htmlCountersRef.current.image++;
+        return (
+          <MarkdownImage
+            key={node.key}
+            src={imgAttrs.src ?? ""}
+            alt={imgAttrs.alt}
+            width={parseImageDimension(imgAttrs.width)}
+            height={parseImageDimension(imgAttrs.height)}
+            index={index}
+            href={href}
+            onPressLink={(h) => {
+              if (handleLinkPress(h)) openExternal(h);
+            }}
+          />
+        );
+      }
       return (
         <RNText
           key={node.key}
@@ -264,6 +444,7 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
       contentContainerStyle={{ paddingBottom: 32 }}
     >
       <Markdown
+        markdownit={md}
         rules={customRenderRules}
         style={markdownStyles}
         mergeStyle={true}

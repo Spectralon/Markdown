@@ -18,6 +18,7 @@ export { slugify } from "./value-objects/HeadingSlug";
 // Services
 export { extractText } from "./services/markdownAst";
 export type { MarkdownAstNode } from "./services/markdownAst";
+export { replaceEmojiShortcodes, EMOJI_SHORTCODES } from "./services/emoji";
 export {
   isMermaidFence,
   getMermaidTheme,
@@ -32,6 +33,40 @@ export type {
   SystemScheme,
   ColorPalettePair,
 } from "./services/themeResolution";
+
+// Raw/inline HTML rendering helpers (ARCHITECTURE.md §11.5) — pure, React-free.
+export {
+  parseHtmlToNodes,
+  parseAndSanitizeHtml,
+  isElement,
+  isText,
+  TAG_ALLOW_LIST,
+  TAG_BLOCK_LIST,
+  ATTR_ALLOW_LIST,
+  sanitizeNode,
+  sanitizeNodes,
+  sanitizeChildren,
+  parseImgAttrs,
+  parsePAlign,
+  MAX_DIMENSION,
+  classifyHref,
+  serializeSvg,
+  classifySvg,
+  classifySvgNode,
+  resolveImgSrc,
+  isSvgUrl,
+  rewriteGithubBlobToRaw,
+} from "./services/html";
+export type {
+  HtmlNode,
+  ElementNode,
+  TextNode,
+  ImgAttrs,
+  Align,
+  HrefKind,
+  ClassifiedHref,
+  ResolvedSrc,
+} from "./services/html";
 
 // Repository ports
 export type { MarkdownRepository } from "./repositories/MarkdownRepository";
