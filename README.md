@@ -2,9 +2,12 @@
 
 A cross-platform mobile application built with Expo/React Native for viewing Markdown files on Android devices. The app supports opening local `.md` files via the system file picker or deep links (e.g., when tapping a Markdown file from another app). It features dark/light mode theming, syntax-highlighted code blocks, and persistent theme preferences.
 
+The codebase follows a layered, SOLID/GRASP-oriented architecture (domain / data / presentation / app) under `src/`. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full design, layer responsibilities, dependency rules, and the file-move history from the original flat structure.
+
 ## Table of Contents
 
 - [Features](#features)
+- [Architecture](#architecture)
 - [Project Structure](#project-structure)
 - [Dependencies](#dependencies)
 - [System Requirements](#system-requirements)
@@ -14,6 +17,8 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
   - [Running the App](#running-the-app)
   - [Building for Debug/Release](#building-for-debugrelease)
   - [Environment Variables](#environment-variables)
+- [Testing](#testing)
+  - [Unit Tests](#unit-tests-jest--swc)
 - [Testing with Detox (E2E)](#testing-with-detox-e2e)
   - [Prerequisites](#prerequisites)
   - [Running Tests](#running-tests)
@@ -22,7 +27,9 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
   - [Writing Tests](#writing-tests)
   - [Debugging Failed Tests](#debugging-failed-tests)
 - [Adding New Functionality](#adding-new-functionality)
+  - [Where Things Go (Layered Architecture)](#where-things-go-layered-architecture)
   - [Adding a New Component](#adding-a-new-component)
+  - [Adding a New Use Case](#adding-a-new-use-case)
   - [Adding a New Dependency](#adding-a-new-dependency)
   - [Adding New Screens/Routes](#adding-new-screensroutes)
   - [Modifying Android-Specific Code](#modifying-android-specific-code)
@@ -41,16 +48,41 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - Deep history support (app correctly handles cold starts and hot starts from file intents)
 - Loading screen shown on launch while probing for a pending file intent and while reading a file, so the "Select Markdown File" button never flashes before content resolves on a cold start
 
+## Architecture
+
+The app is organized into four layers with a strict, one-directional dependency rule: **presentation → app → domain ← data**. The inner `domain` layer is pure TypeScript and never imports React, React Native, or Expo; all platform/native access is isolated in `data`, wired together by a manual dependency-injection container in `app`.
+
+```mermaid
+flowchart TD
+  P[Presentation - screens, components, hooks, Zustand state] --> A[App - composition root, DI container]
+  A --> D[Domain - entities, value objects, services, use-cases, repository ports]
+  DATA[Data - repository implementations, native/Expo data sources] --> D
+  A --> DATA
+```
+
+| Layer        | Path               | Responsibility                                                                                           | May import                          |
+| ------------ | ------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Domain       | `src/domain`       | Entities, value objects, pure services (slugify, theme resolution), repository **interfaces**, use-cases | Nothing platform-specific (pure TS) |
+| Data         | `src/data`         | Implementations of the domain repository ports using native modules + Expo APIs                          | Domain, React Native, Expo          |
+| Presentation | `src/presentation` | Screens, render-only components, hooks, and the consolidated Zustand state                               | Domain (types), App (container)     |
+| App          | `src/app`          | Thin `App.tsx` composition root + `container.ts` DI wiring                                               | All layers                          |
+
+Key principles applied: **SRP** (each store/component/use-case has one reason to change), **DIP** (presentation depends on use-cases, which depend on repository interfaces, not concrete native code), **DRY** (single source of truth for theme state, and one definition each of `slugify`/`extractText`/color palettes), and **Information Expert** (the domain owns the theme cycle order and heading-slug rules). Full rationale, the SOLID/GRASP violation log it resolved, and the original→new file-move map live in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+Imports use the `@/*` path alias (mapped to `src/*` in [`tsconfig.json`](tsconfig.json)). Metro resolves this automatically via `babel-preset-expo` — see the warning in [`ARCHITECTURE.md`](ARCHITECTURE.md) §9 before adding a custom `babel.config.js`.
+
 ## Project Structure
 
 ```
 Markdown/
-├── App.tsx                          # Main application component (entry point)
-├── index.ts                         # Expo entry file (registerRootComponent)
+├── index.ts                         # Expo entry file (registerRootComponent -> src/app/App)
 ├── app.json                         # Expo configuration (app name, version, icons, plugins)
 ├── metro.config.js                  # Metro bundler configuration with polyfills
 ├── package.json                     # Project dependencies and scripts
-├── tsconfig.json                    # TypeScript configuration
+├── tsconfig.json                    # TypeScript configuration (@/* -> src/* path alias)
+├── jest.config.js                   # Jest config for Detox E2E tests
+├── jest.unit.config.js              # Jest config for unit tests (@swc/jest, src/**)
+├── ARCHITECTURE.md                  # Layered architecture design & decisions
 │
 ├── assets/                          # Static assets (icons, images)
 │   ├── icon.png
@@ -61,20 +93,32 @@ Markdown/
 │   ├── SunIcon.png                  # Theme toggle light mode icon
 │   └── MoonIcon.png                 # Theme toggle dark mode icon
 │
-├── components/                      # Reusable UI components
-│   ├── MarkdownViewer.tsx           # Main markdown rendering component
-│   ├── LoadingScreen.tsx            # Full-screen loading indicator (shown during intent probe / file read)
-│   └── ThemeToggle.tsx              # Theme mode selector (Auto/Dark/Light)
-│
-├── contexts/                        # React context providers
-│   └── ThemeContext.tsx             # Theme provider with color schemes
+├── src/                             # Application source (layered architecture)
+│   │
+│   ├── domain/                      # Pure business logic (no React/RN/Expo imports)
+│   │   ├── entities/                # MarkdownDocument, OpenFileRequest
+│   │   ├── value-objects/           # ThemeMode (+ nextMode), HeadingSlug (slugify)
+│   │   ├── services/                # themeResolution, markdownAst (extractText)
+│   │   ├── repositories/            # Repository interfaces (ports): MarkdownRepository, ThemeRepository
+│   │   └── usecases/                # LoadMarkdown, ResolveInitialIntent, ToggleTheme, LoadTheme
+│   │
+│   ├── data/                        # Port implementations (native/Expo adapters)
+│   │   ├── markdown/                # MarkdownRepositoryImpl + Intent/FileSystem/DocumentPicker/Linking sources
+│   │   └── theme/                   # AsyncStorageThemeRepository (theme persistence)
+│   │
+│   ├── presentation/                # UI layer
+│   │   ├── screens/                 # ViewerScreen, ErrorScreen, PickerScreen
+│   │   ├── components/              # ThemeToggle, LoadingScreen, markdown/MarkdownViewer (render-only)
+│   │   ├── hooks/                   # useTheme, useFileIntents, useBackToPickerHandler, usePickFile
+│   │   ├── state/                   # Zustand stores: markdownStore, themeStore (delegate I/O to use-cases)
+│   │   └── theme/                   # palettes.ts (dark/light color schemes)
+│   │
+│   └── app/                         # Composition root
+│       ├── App.tsx                  # Thin root: hydrate theme, mount hooks, route by state
+│       └── container.ts             # Manual DI: wires repositories into use-cases
 │
 ├── plugins/                         # Expo config plugins
 │   └── withMarkdownIntent.ts        # Custom plugin for Android Intent/MIME type configuration
-│
-├── store/                           # State management (Zustand)
-│   ├── markdownStore.ts             # Global state for loaded Markdown content
-│   └── themeStore.ts                # Theme preference persistence (AsyncStorage)
 │
 ├── android/                         # Native Android project (generated by Expo prebuild)
 │   ├── app/
@@ -88,22 +132,25 @@ Markdown/
 │   │           └── IntentPackage.kt      # React Native package registration
 │   └── ...
 │
-├── detox/                           # Detox E2E testing configuration
-│   ├── e2e/
-│   │   ├── init.test.js             # Basic app initialization tests
-│   │   ├── markdown-file-open.test.js  # File picker, deep link, and loading screen tests (13 tests)
-│   │   ├── theme-toggle.test.js       # Theme toggle tests (4 tests)
-│   │   ├── jest.config.js             # Jest configuration for Detox tests
-│   │   ├── setup.js                   # Pre-test initialization
-│   │   └── custom-test-environment.js # Custom Jest environment
-│   ├── detox.config.js                # Detox configuration (devices, build settings)
-│   └── runners/jest/                  # Detox test runner utilities
-│       ├── runner.js                  # beforeEach/afterEach hooks for tests
-│       ├── globalSetup.js             # Detox environment setup
-│       ├── globalTeardown.js          # Detox cleanup
-│       └── custom-test-environment.js # Test environment wrapper
-└── ...
+└── detox/                           # Detox E2E testing configuration
+    ├── e2e/
+    │   ├── init.test.js                 # Basic app initialization tests
+    │   ├── markdown-file-open.test.js   # File picker, deep link, and loading screen tests (13 tests)
+    │   ├── theme-toggle.test.js         # Theme toggle tests (4 tests)
+    │   ├── orientation.test.js          # Auto-rotate tests (4 tests)
+    │   ├── back-button.test.js          # Hardware Back button tests (2 tests)
+    │   ├── jest.config.js               # Jest configuration for Detox tests
+    │   ├── setup.js                     # Pre-test initialization
+    │   └── custom-test-environment.js   # Custom Jest environment
+    ├── detox.config.js                  # Detox configuration (devices, build settings)
+    └── runners/jest/                    # Detox test runner utilities
+        ├── runner.js                    # beforeEach/afterEach hooks for tests
+        ├── globalSetup.js               # Detox environment setup
+        ├── globalTeardown.js            # Detox cleanup
+        └── custom-test-environment.js   # Test environment wrapper
 ```
+
+> **Note**: Unit tests are co-located with the code they cover as `*.test.ts` files under `src/` (currently in `src/domain/`).
 
 ## Dependencies
 
@@ -129,16 +176,18 @@ Markdown/
 
 ### Development Dependencies
 
-| Package        | Version  | Purpose                                         |
-| -------------- | -------- | ----------------------------------------------- |
-| `detox`        | ^20.51.3 | Gray-box E2E testing framework for React Native |
-| `jest`         | ^30.4.2  | JavaScript testing framework                    |
-| `jest-circus`  | ^30.4.2  | Jest test runner                                |
-| `@swc/core`    | ^1.15.41 | Fast TypeScript/JavaScript compiler             |
-| `@swc/jest`    | ^0.2.39  | SWC preset for Jest                             |
-| `@types/react` | ~19.2.2  | TypeScript types for React                      |
-| `typescript`   | ~6.0.3   | TypeScript language support                     |
-| `expo-mcp`     | ~0.2.1   | Expo MCP (Model Context Protocol) integration   |
+| Package                     | Version  | Purpose                                                   |
+| --------------------------- | -------- | --------------------------------------------------------- |
+| `detox`                     | ^20.51.3 | Gray-box E2E testing framework for React Native           |
+| `jest`                      | ^30.4.2  | JavaScript testing framework                              |
+| `jest-circus`               | ^30.4.2  | Jest test runner                                          |
+| `@swc/core`                 | ^1.15.41 | Fast TypeScript/JavaScript compiler (unit-test transform) |
+| `@swc/jest`                 | ^0.2.39  | SWC transform for the unit-test Jest config               |
+| `jest-expo`                 | ^56.0.5  | Expo SDK 56 Jest preset (kept for future component tests) |
+| `@react-native/jest-preset` | ^0.85.3  | RN Jest preset (kept for future component tests)          |
+| `@types/react`              | ~19.2.2  | TypeScript types for React                                |
+| `typescript`                | ~6.0.3   | TypeScript language support                               |
+| `expo-mcp`                  | ~0.2.1   | Expo MCP (Model Context Protocol) integration             |
 
 ## System Requirements
 
@@ -259,6 +308,29 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home
 export ANDROID_SDK_ROOT=$HOME/Android/Sdk
 export ANDROID_HOME=$HOME/Android/Sdk
 ```
+
+## Testing
+
+The project has two independent test layers, each with its own Jest config so they never interfere:
+
+- **Unit tests** ([`jest.unit.config.js`](jest.unit.config.js)) — fast, device-free tests of the pure domain logic and use-cases, enabled by the layered architecture's dependency-inversion seams.
+- **E2E tests** ([`jest.config.js`](jest.config.js) + Detox) — full app behavior on an Android emulator. See [Testing with Detox (E2E)](#testing-with-detox-e2e).
+
+### Unit Tests (Jest + SWC)
+
+Unit tests run in a plain Node environment via [`@swc/jest`](https://github.com/swc-project/jest) (no emulator, no Metro, no Expo runtime). They cover pure domain code — `slugify`, `nextMode`, theme resolution, `extractText` — and the use-cases with **mocked repository ports** (the payoff of the DIP design: business logic is testable without any native modules).
+
+```bash
+# Run the unit suite once
+npm run test:unit
+
+# Watch mode
+npm run test:unit:watch
+```
+
+The config maps the `@/*` alias to `src/*` (mirroring `tsconfig.json`) and matches `src/**/*.test.ts`. Tests are co-located next to the code they cover.
+
+> **Note**: The Zustand stores and data-layer adapters are not unit-tested, because they import the DI container (which instantiates native data sources) at module load. Their behavior is exercised by the Detox E2E suite instead.
 
 ## Testing with Detox (E2E)
 
@@ -387,15 +459,30 @@ adb -s emulator-5554 logcat -s ru.specter.markdown:R Detox:I *:S
 
 ## Adding New Functionality
 
+### Where Things Go (Layered Architecture)
+
+Decide which layer your change belongs to before writing code. The dependency rule is strict: `presentation → app → domain ← data`. Never import React/React Native/Expo from `domain`, and never import `data` from `presentation` (go through the `app` container / use-cases instead).
+
+| You want to...                                         | Put it in                                                   |
+| ------------------------------------------------------ | ----------------------------------------------------------- |
+| Add a pure rule, entity, or value object               | `src/domain/{entities,value-objects,services}/`             |
+| Add an application operation (orchestrate I/O + rules) | `src/domain/usecases/` as a use-case class                  |
+| Define a new external capability the app needs         | `src/domain/repositories/` (a port interface)               |
+| Implement a port against Expo/native/storage           | `src/data/<feature>/` and wire it in `src/app/container.ts` |
+| Add UI (screen, component, hook, Zustand slice)        | `src/presentation/{screens,components,hooks,state}/`        |
+| Change app wiring / composition                        | `src/app/App.tsx`, `src/app/container.ts`                   |
+
+Import across layers using the `@/*` alias, e.g. `import { LoadMarkdownUseCase } from "@/domain";`.
+
 ### Adding a New Component
 
-1. Create a new file in the `components/` directory:
+1. Create the file under `src/presentation/components/` (or a feature subfolder like `components/markdown/`):
 
    ```
-   components/NewComponent.tsx
+   src/presentation/components/NewComponent.tsx
    ```
 
-2. Export the component:
+2. Export the component (keep it presentational — read state via hooks/stores, do no direct I/O):
 
    ```tsx
    export default function NewComponent({ prop }: Props) {
@@ -403,10 +490,53 @@ adb -s emulator-5554 logcat -s ru.specter.markdown:R Detox:I *:S
    }
    ```
 
-3. Import and use it in any file:
+3. Import it via the `@/*` alias and consume state through hooks rather than calling Expo APIs directly:
+
    ```tsx
-   import NewComponent from "./components/NewComponent";
+   import NewComponent from "@/presentation/components/NewComponent";
+   import { useTheme } from "@/presentation/hooks/useTheme";
    ```
+
+   If it should be part of the layer's public surface, re-export it from [`src/presentation/index.ts`](src/presentation/index.ts).
+
+### Adding a New Use Case
+
+Use cases live in [`src/domain/usecases/`](src/domain/usecases) and depend only on repository **ports** (interfaces), never on concrete data sources — this keeps them unit-testable with plain mocks.
+
+1. If the operation needs a new external capability, define a port in [`src/domain/repositories/`](src/domain/repositories):
+
+   ```typescript
+   // src/domain/repositories/ExampleRepository.ts
+   export interface ExampleRepository {
+     fetch(id: string): Promise<string>;
+   }
+   ```
+
+2. Add the use-case class with constructor injection:
+
+   ```typescript
+   // src/domain/usecases/DoSomethingUseCase.ts
+   import type { ExampleRepository } from "@/domain/repositories/ExampleRepository";
+
+   export class DoSomethingUseCase {
+     constructor(private readonly repo: ExampleRepository) {}
+
+     async execute(id: string): Promise<string> {
+       return this.repo.fetch(id);
+     }
+   }
+   ```
+
+3. Export it from [`src/domain/index.ts`](src/domain/index.ts).
+
+4. Implement the port in `src/data/` and wire the use case in [`src/app/container.ts`](src/app/container.ts):
+
+   ```typescript
+   const exampleRepo = new ExampleRepositoryImpl(/* deps */);
+   const doSomething = new DoSomethingUseCase(exampleRepo);
+   ```
+
+5. Consume it from presentation via the container (typically inside a Zustand store action), and add a unit test next to it (`DoSomethingUseCase.test.ts`) that runs under `npm run test:unit`.
 
 ### Adding a New Dependency
 
@@ -425,12 +555,12 @@ cd android && .\gradlew.bat clean && cd ..
 npx expo prebuild  # If native code changes are needed
 ```
 
-### Adding a New Context/Store
+### Adding New Screens/Routes
 
-For state management, add new files to `contexts/` or `store/`:
+State lives in Zustand slices under [`src/presentation/state/`](src/presentation/state). To add one, create a file there, keep all I/O behind a use-case obtained from the container, and consume it via a hook in [`src/presentation/hooks/`](src/presentation/hooks):
 
 ```typescript
-// store/newStore.ts
+// src/presentation/state/newStore.ts
 import { create } from "zustand";
 
 interface NewState {
@@ -444,11 +574,7 @@ export const useNewStore = create<NewState>((set) => ({
 }));
 ```
 
-Then wrap your app in `App.tsx` or consume via hooks in components.
-
-### Adding New Screens/Routes
-
-For simple apps, conditional rendering (as used in `App.tsx`) works well. For more complex navigation:
+The app currently uses conditional rendering in [`src/app/App.tsx`](src/app/App.tsx), which switches between [`PickerScreen`](src/presentation/screens/PickerScreen.tsx), [`ViewerScreen`](src/presentation/screens/ViewerScreen.tsx), and [`ErrorScreen`](src/presentation/screens/ErrorScreen.tsx) based on store state. For more complex navigation:
 
 1. Install a navigation library:
 
@@ -456,9 +582,9 @@ For simple apps, conditional rendering (as used in `App.tsx`) works well. For mo
    npm install @react-navigation/native @react-navigation/native-stack
    ```
 
-2. Create screen components in a new `screens/` directory
+2. Add screen components under [`src/presentation/screens/`](src/presentation/screens)
 
-3. Set up the navigator in `App.tsx`:
+3. Set up the navigator in [`src/app/App.tsx`](src/app/App.tsx):
 
    ```tsx
    import { NavigationContainer } from "@react-navigation/native";
@@ -513,6 +639,8 @@ For simple apps, conditional rendering (as used in `App.tsx`) works well. For mo
   "android": "expo run:android", // Build and run on Android
   "ios": "expo run:ios", // Build and run on iOS
   "web": "expo start --web", // Run web version
+  "test:unit": "jest -c jest.unit.config.js", // Run domain unit tests (SWC, node env)
+  "test:unit:watch": "jest -c jest.unit.config.js --watch", // Unit tests in watch mode
   "test:e2e:build": "detox build -c android", // Build for E2E tests only
   "test:e2e:test": "... detox test -c android --headless", // Headless E2E tests (CI/CD)
   "test:e2e": "... npx detox test -c android" // Interactive E2E tests
