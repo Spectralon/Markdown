@@ -30,11 +30,12 @@ import {
 import Markdown, { renderRules } from "react-native-markdown-display";
 import { Highlight, themes } from "prism-react-renderer";
 
-import { slugify, extractText } from "@/domain";
+import { slugify, extractText, isMermaidFence } from "@/domain";
 
 import { useTheme } from "@/presentation/hooks/useTheme";
 import { darkTokenColors, lightTokenColors } from "./prismTokenColors";
 import { createMarkdownStyles } from "./markdownStyles";
+import MermaidDiagram from "./MermaidDiagram";
 
 // Custom fence (code block with language) renderer with prism syntax highlighting
 const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
@@ -124,6 +125,37 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   const scrollViewRef = useRef<ScrollView>(null);
   const headingPositionsRef = useRef<Record<string, number>>({});
 
+  // Per-document counter giving each mermaid fence a stable, deterministic
+  // index for its testID. Reset at the top of every render pass so indices
+  // follow markdown-it token order (0, 1, 2, …) across re-renders.
+  const mermaidIndexRef = useRef(0);
+  mermaidIndexRef.current = 0;
+
+  // Wrap the existing Prism fence renderer: mermaid fences become a
+  // <MermaidDiagram/>; every other language falls through UNCHANGED.
+  const fenceRule = useCallback(
+    (
+      node: any,
+      children: React.ReactNode[],
+      parent: any,
+      styles: Record<string, any>,
+    ) => {
+      const lang: string = node.sourceInfo || node.attributes?.language || "";
+      if (isMermaidFence(lang)) {
+        const index = mermaidIndexRef.current++;
+        return (
+          <MermaidDiagram
+            key={node.key}
+            code={(node.content || "").replace(/\n$/, "")}
+            index={index}
+          />
+        );
+      }
+      return customFence(node, children, parent, styles);
+    },
+    [customFence],
+  );
+
   // Build a heading renderer for a given heading level. Wraps the stock heading
   // View in an onLayout that records the heading's Y offset under its slug.
   const makeHeadingRule = useCallback(
@@ -174,7 +206,7 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
 
   const customRenderRules = {
     ...renderRules,
-    fence: customFence,
+    fence: fenceRule,
     heading1: makeHeadingRule(1),
     heading2: makeHeadingRule(2),
     heading3: makeHeadingRule(3),

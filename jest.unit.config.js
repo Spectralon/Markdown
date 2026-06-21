@@ -38,6 +38,13 @@ module.exports = {
   ],
   // Mirror tsconfig.json paths ({ "@/*": ["./src/*"] }).
   moduleNameMapper: {
+    // Stub the ~3.3 MB inlined mermaid UMD source so unit tests stay fast and
+    // never load it. Matched ahead of the `@/` alias (it's a relative require).
+    "mermaidSource\\.generated$": path.join(
+      "<rootDir>",
+      "test-support",
+      "mermaidSourceStub.ts",
+    ),
     "^@/(.*)$": path.join("<rootDir>", "src", "$1"),
   },
   // Fast, native-free TS/TSX transform via SWC (already in devDependencies).

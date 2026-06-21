@@ -10,6 +10,7 @@
     "expo-linking": "^56.0.14",
     "expo-status-bar": "~56.0.4",
     "expo-system-ui": "^56.0.5",
+    "mermaid": "11.15.0",
     "prism-react-renderer": "^2.4.1",
     "punycode": "^2.3.1",
     "react": "19.2.3",
@@ -17,6 +18,7 @@
     "react-native-gesture-handler": "^3.0.1",
     "react-native-markdown-display": "^7.0.2",
     "react-native-safe-area-context": "^5.8.0",
+    "react-native-webview": "13.16.1",
     "zustand": "^5.0.14"
   },
   "devDependencies": {
@@ -36,6 +38,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
+    "inline:mermaid": "node scripts/inline-mermaid.mjs",
     "test:unit": "jest -c jest.unit.config.js",
     "test:unit:watch": "jest -c jest.unit.config.js --watch",
     "test:e2e:build": "detox build -c android",

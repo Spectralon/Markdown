@@ -19,6 +19,12 @@ export { slugify } from "./value-objects/HeadingSlug";
 export { extractText } from "./services/markdownAst";
 export type { MarkdownAstNode } from "./services/markdownAst";
 export {
+  isMermaidFence,
+  getMermaidTheme,
+  buildMermaidHtml,
+} from "./services/mermaid";
+export type { MermaidTheme, BuildMermaidHtmlOptions } from "./services/mermaid";
+export {
   resolveEffectiveScheme,
   resolveColors,
 } from "./services/themeResolution";
