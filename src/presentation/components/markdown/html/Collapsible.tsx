@@ -103,11 +103,17 @@ function hasRenderableSummary(summary: React.ReactNode): boolean {
 }
 
 const styles = StyleSheet.create({
+  // Fix 7: stretch to the content column width and clip overflow so expanded
+  // body content (wide rows/images) stays inside the bordered container rather
+  // than spilling past its right edge.
   wrapper: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 6,
     marginVertical: 4,
     overflow: "hidden",
+    alignSelf: "stretch",
+    width: "100%",
+    maxWidth: "100%",
   },
   summaryRow: {
     flexDirection: "row",
@@ -129,5 +135,7 @@ const styles = StyleSheet.create({
   body: {
     paddingHorizontal: 10,
     paddingBottom: 8,
+    maxWidth: "100%",
+    overflow: "hidden",
   },
 });

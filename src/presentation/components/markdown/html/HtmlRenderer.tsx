@@ -20,6 +20,7 @@
 import React from "react";
 import {
   LayoutChangeEvent,
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -291,8 +292,42 @@ function renderNode(
         </Text>
       );
     }
+    // Fix 2/3: an align-center/right block holding multiple inline-ish children
+    // (e.g. a `<p align=center>` badge row of `<a><img></a>`s) must lay its
+    // children out in a wrapping row so they stay within the viewport instead
+    // of each forcing the column wider than the screen.
+    const rowWrap =
+      align.view.alignItems !== undefined && node.children.length > 1
+        ? styles.rowWrap
+        : null;
+    // When laying children out in a wrapping row, each child must be a
+    // non-shrinking flex item or RN-web's default `flex:1 1 0%` (with
+    // `min-width:0`) lets every child collapse to an equal sliver and the row
+    // never overflows → never wraps. On web, wrap each significant child in a
+    // `flexShrink:0` View so badges keep their content width and the row breaks
+    // onto new lines. Native is untouched (returns children as-is).
+    if (rowWrap) {
+      const children = renderBlockChildren(node.children, ctx, depth + 1, key);
+      const wrapped =
+        Platform.OS === "web"
+          ? children.map((child, i) =>
+              child == null || typeof child === "string" ? (
+                child
+              ) : (
+                <View key={`${key}-rw-${i}`} style={styles.rowItem}>
+                  {child}
+                </View>
+              ),
+            )
+          : children;
+      return (
+        <View key={key} style={[styles.block, align.view, rowWrap]}>
+          {wrapped}
+        </View>
+      );
+    }
     return (
-      <View key={key} style={[styles.block, align.view]}>
+      <View key={key} style={[styles.block, align.view, rowWrap]}>
         {renderBlockChildren(node.children, ctx, depth + 1, key)}
       </View>
     );
@@ -434,6 +469,23 @@ function alignToStyle(align: Align): {
 const styles = StyleSheet.create({
   block: {
     marginVertical: 2,
+    maxWidth: "100%",
+  },
+  // Fix 2: wrapping row for align-center/right badge rows so child images flow
+  // onto new lines instead of overflowing the viewport width.
+  rowWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: 4,
+    rowGap: 4,
+  },
+  // Web-only: a non-shrinking flex item for each rowWrap child so badges keep
+  // their content width and the row wraps instead of collapsing. Explicit
+  // longhands because RN's `flex:0` compiles to `0 1 0%` (still shrinkable).
+  rowItem: {
+    flexGrow: 0,
+    flexShrink: 0,
+    flexBasis: "auto",
   },
   list: {
     marginVertical: 2,
