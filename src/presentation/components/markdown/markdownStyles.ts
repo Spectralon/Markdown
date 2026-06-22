@@ -216,6 +216,7 @@ export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
       maxWidth: "100%",
       flexGrow: 0,
       flexShrink: 0,
+      alignSelf: "center",
       flexBasis: "auto" as const,
     },
   });
