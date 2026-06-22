@@ -34,6 +34,9 @@ export { isSvgUrl } from "./isSvgUrl";
 export { rewriteGithubBlobToRaw } from "./githubRawUrl";
 export { svgAspectRatio } from "./svgAspectRatio";
 
+export { reassociateDetailsTokens } from "./detailsTokens";
+export type { DetailsToken, TokenFactory, InlineParser } from "./detailsTokens";
+
 /**
  * Convenience: parse a raw HTML fragment and apply the §11.9 allow-list in one
  * call. This is the single entry point the renderer rules use.

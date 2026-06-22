@@ -39,8 +39,10 @@ import {
   isSvgUrl,
   parseAndSanitizeHtml,
   parseImgAttrs,
+  reassociateDetailsTokens,
   replaceEmojiShortcodes,
   rewriteGithubBlobToRaw,
+  type DetailsToken,
   type HtmlNode,
 } from "@/domain";
 
@@ -48,6 +50,7 @@ import { useTheme } from "@/presentation/hooks/useTheme";
 import { darkTokenColors, lightTokenColors } from "./prismTokenColors";
 import { createMarkdownStyles } from "./markdownStyles";
 import MermaidDiagram from "./MermaidDiagram";
+import Collapsible from "./html/Collapsible";
 import HtmlRenderer, { type HtmlCounters } from "./html/HtmlRenderer";
 import MarkdownImage from "./html/MarkdownImage";
 
@@ -223,6 +226,25 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         }
       }
     });
+    // `<details>` body re-association (C7 / §11.6). A blank line after
+    // `<summary>` ends the HTML block, so markdown-it emits the `<details>`
+    // open, the inner Markdown (e.g. a TOC list of `#anchor` links), and the
+    // `</details>` close as THREE flat sibling block tokens — the disclosure
+    // body ends up empty and the list spills out below. This core rule folds
+    // that split run back into nested `details_open`/`summary`/…body…/
+    // `details_close` tokens so the library's tokensToAST nests the inner
+    // Markdown under one `details` node (links stay real, tappable anchors).
+    // Well-formed single-block `<details>…</details>` (no splitting blank line)
+    // is left as a lone `html_block` → still handled by HtmlRenderer (C7).
+    instance.core.ruler.push("details_reassoc", (state: any) => {
+      state.tokens = reassociateDetailsTokens(
+        state.tokens as DetailsToken[],
+        (type: string, tag: string, nesting: number) =>
+          new state.Token(type, tag, nesting) as DetailsToken,
+        (content: string, children: unknown[]) =>
+          state.md.inline.parse(content, state.md, state.env, children),
+      );
+    });
     return instance;
   }, []);
 
@@ -353,6 +375,41 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   const customRenderRules = {
     ...renderRules,
     fence: fenceRule,
+    // `<details>` disclosure whose body was re-associated from blank-line-split
+    // sibling Markdown by the `details_reassoc` core rule. `children` is
+    // [summary?, ...body]; render the body (real Markdown — list/link AST nodes
+    // keep tappable `#anchor` navigation) inside a Collapsible. testID index is
+    // drawn from the shared per-render counter so `markdown-details-<index>` /
+    // `markdown-summary-<index>` stay consistent with the HtmlRenderer path.
+    details: (node: any, children: React.ReactNode[]) => {
+      const kids: any[] = node.children ?? [];
+      const summaryIdx = kids.findIndex((c) => c?.type === "summary");
+      const index = htmlCountersRef.current.details++;
+      const summary =
+        summaryIdx >= 0 ? (children as any[])[summaryIdx] : null;
+      const body = (children as any[]).filter((_, i) => i !== summaryIdx);
+      const defaultOpen = "open" in (node.attributes ?? {});
+      return (
+        <Collapsible
+          key={node.key}
+          index={index}
+          defaultOpen={defaultOpen}
+          summary={summary}
+        >
+          {body}
+        </Collapsible>
+      );
+    },
+    // The `<summary>` content as the always-visible Collapsible header label.
+    // Rendered standalone (the `details` rule plucks it out of `children`).
+    summary: (node: any, children: React.ReactNode[]) => (
+      <RNText
+        key={node.key}
+        style={{ color: colors.primaryText, fontWeight: "600" }}
+      >
+        {children}
+      </RNText>
+    ),
     heading1: makeHeadingRule(1),
     heading2: makeHeadingRule(2),
     heading3: makeHeadingRule(3),

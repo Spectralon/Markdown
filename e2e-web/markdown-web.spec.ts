@@ -184,6 +184,57 @@ test("full-width banner link wrapper spans the content column (regression)", asy
   ).toBeGreaterThan(result.viewerWidth * 0.5);
 });
 
+test("blank-line-split <details> nests its body inside the collapsible (not a sibling below)", async ({
+  page,
+}) => {
+  // Regression lock for the markdown-it HTML-block split bug: a `<details>` with
+  // a `<summary>` followed by a blank line then body content tokenizes as THREE
+  // flat siblings (details-open html_block / body blocks / details-close
+  // html_block). Without re-association the body renders BELOW the collapsible
+  // instead of inside it. test.md (lines 29-35) has exactly this shape with a
+  // body anchor: <a href="https://example.com">link</a>.
+  await openFixture(page);
+  const viewer = page.locator('[data-testid="markdown-viewer"]');
+  await expect(viewer).toBeVisible();
+
+  // First collapsible wrapper + its summary header.
+  const details = viewer.locator('[data-testid="markdown-details-0"]');
+  await expect(details).toBeVisible();
+  const summary = viewer.locator('[data-testid="markdown-summary-0"]');
+  await expect(summary).toBeVisible();
+
+  // Default-closed: body link not yet mounted.
+  // Expand so the body renders, then assert STRUCTURAL containment.
+  await summary.click();
+
+  const nested = await details.evaluate((wrapper) => {
+    // Find an anchor (role="link" on RN-web) whose text is the body link, and
+    // confirm it is a DOM DESCENDANT of the details wrapper — i.e. the body was
+    // re-parented INTO the collapsible, not left as a sibling below it.
+    const links = Array.from(
+      wrapper.querySelectorAll<HTMLElement>('[role="link"], a'),
+    );
+    const bodyLink = links.find((el) =>
+      (el.textContent ?? "").trim().toLowerCase().includes("link"),
+    );
+    return {
+      summaryStillVisible: !!wrapper.querySelector(
+        '[data-testid="markdown-summary-0"]',
+      ),
+      bodyLinkInside: !!bodyLink,
+    };
+  });
+
+  expect(
+    nested.summaryStillVisible,
+    "summary header stays in the wrapper",
+  ).toBe(true);
+  expect(
+    nested.bodyLinkInside,
+    "body anchor must be a descendant of the collapsible, not a sibling below it",
+  ).toBe(true);
+});
+
 test("browser Back returns from viewer to picker", async ({ page }) => {
   await openFixture(page);
   await expect(page.locator('[data-testid="markdown-viewer"]')).toBeVisible();

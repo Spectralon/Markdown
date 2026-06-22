@@ -57,6 +57,7 @@ export {
   isSvgUrl,
   rewriteGithubBlobToRaw,
   svgAspectRatio,
+  reassociateDetailsTokens,
 } from "./services/html";
 export type {
   HtmlNode,
@@ -67,6 +68,9 @@ export type {
   HrefKind,
   ClassifiedHref,
   ResolvedSrc,
+  DetailsToken,
+  TokenFactory,
+  InlineParser,
 } from "./services/html";
 
 // Repository ports
