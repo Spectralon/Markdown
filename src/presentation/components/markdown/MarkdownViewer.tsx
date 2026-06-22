@@ -19,10 +19,12 @@
  * routing (Linking.openURL) — i.e. view-local navigation of the rendered doc.
  * Data fetching / store I/O is NOT here (it lives in the store/hooks/use-cases).
  */
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   LayoutChangeEvent,
   Linking,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   ScrollView,
   Text as RNText,
@@ -53,6 +55,12 @@ import MermaidDiagram from "./MermaidDiagram";
 import Collapsible from "./html/Collapsible";
 import HtmlRenderer, { type HtmlCounters } from "./html/HtmlRenderer";
 import MarkdownImage from "./html/MarkdownImage";
+import ScrollToTopButton from "@/presentation/components/ScrollToTopButton";
+
+// Scroll offset (px) past which the floating "scroll to top" button appears.
+// Kept small so the affordance shows soon after the user leaves the top, but
+// large enough that it stays hidden at/near the top of the document.
+const SCROLL_TO_TOP_THRESHOLD = 200;
 
 // Custom fence (code block with language) renderer with prism syntax highlighting
 const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
@@ -195,6 +203,29 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   // look the slug up here and scroll the ScrollView to that offset.
   const scrollViewRef = useRef<ScrollView>(null);
   const headingPositionsRef = useRef<Record<string, number>>({});
+
+  // Local (not global) scroll-position state driving the floating
+  // "scroll to top" button. Kept component-local per the project rule to keep
+  // state close to where it's used and avoid unnecessary global store churn.
+  const [showScrollToTop, setShowScrollToTop] = useState(false);
+
+  // Toggle the button on scroll. `scrollEventThrottle={16}` (~60fps) keeps this
+  // cheap; we only flip React state when crossing the threshold, so most scroll
+  // events cause no re-render.
+  const handleScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = e.nativeEvent.contentOffset.y;
+      setShowScrollToTop((prev) => {
+        const next = y > SCROLL_TO_TOP_THRESHOLD;
+        return prev === next ? prev : next;
+      });
+    },
+    [],
+  );
+
+  const scrollToTop = useCallback(() => {
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
 
   // Per-document counter giving each mermaid fence a stable, deterministic
   // index for its testID. Reset at the top of every render pass so indices
@@ -632,21 +663,30 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   };
 
   return (
-    <ScrollView
-      ref={scrollViewRef}
-      testID="markdown-viewer"
-      style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{ paddingBottom: 32 }}
-    >
-      <Markdown
-        markdownit={md}
-        rules={customRenderRules}
-        style={markdownStyles}
-        mergeStyle={true}
-        onLinkPress={handleLinkPress}
+    // Wrap the ScrollView so the floating button can overlay the document at the
+    // bottom-right (absolute-positioned sibling), mirroring how ThemeToggle
+    // floats over the screen. The wrapper takes `flex: 1` so the ScrollView
+    // still fills the available space exactly as before.
+    <RNView style={{ flex: 1 }}>
+      <ScrollView
+        ref={scrollViewRef}
+        testID="markdown-viewer"
+        style={{ flex: 1, backgroundColor: colors.background }}
+        contentContainerStyle={{ paddingBottom: 32 }}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
       >
-        {content}
-      </Markdown>
-    </ScrollView>
+        <Markdown
+          markdownit={md}
+          rules={customRenderRules}
+          style={markdownStyles}
+          mergeStyle={true}
+          onLinkPress={handleLinkPress}
+        >
+          {content}
+        </Markdown>
+      </ScrollView>
+      <ScrollToTopButton visible={showScrollToTop} onPress={scrollToTop} />
+    </RNView>
   );
 }
