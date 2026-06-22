@@ -632,12 +632,22 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         Platform.OS === "web" && isSoleFullWidthImageHtml(rejoined);
       // Inline HTML run: thread the active theme color onto the wrapping Text so
       // HTML text isn't stuck on the library's default black (Fix 2).
+      //
+      // Body-font-size fix: an inline-HTML prose run (e.g. a paragraph whose text
+      // is interrupted by a `<br/>`, like the "Diagramming and documentation
+      // costs…" paragraph) is routed through HtmlRenderer's text-leaf branch,
+      // which only sets `color` (no fontSize). The stock `text` rule applies the
+      // `body` 16px to plain-markdown leaves, so this run rendered at the
+      // library's ~14px default instead of GitHub's 16px body size. Set the body
+      // fontSize on this wrapping Text so the nested HTML text leaves inherit 16px
+      // — matching plain markdown paragraphs. Cross-platform (no Platform guard).
+      // Reuses the markdown `body` fontSize (16) rather than a new magic number.
       return (
         <RNText
           key={node.key}
           style={[
             styles.textgroup as any,
-            { color: colors.primaryText },
+            { color: colors.primaryText, fontSize: styles.body?.fontSize },
             fullWidthImage ? { width: "100%" } : null,
           ]}
         >
