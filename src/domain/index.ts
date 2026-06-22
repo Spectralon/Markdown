@@ -56,6 +56,7 @@ export {
   resolveImgSrc,
   isSvgUrl,
   rewriteGithubBlobToRaw,
+  svgAspectRatio,
 } from "./services/html";
 export type {
   HtmlNode,

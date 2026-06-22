@@ -19,7 +19,7 @@
  *
  * testID `markdown-html-image-<index>` (PRESERVED for both paths).
  */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -29,10 +29,15 @@ import {
   Text,
   View,
 } from "react-native";
-import { SvgUri } from "react-native-svg";
+import { fetchText, SvgUri, SvgXml } from "react-native-svg";
 import { WebView } from "react-native-webview";
 
-import { isSvgUrl, resolveImgSrc, rewriteGithubBlobToRaw } from "@/domain";
+import {
+  isSvgUrl,
+  resolveImgSrc,
+  rewriteGithubBlobToRaw,
+  svgAspectRatio,
+} from "@/domain";
 import { useTheme } from "@/presentation/hooks/useTheme";
 
 export interface MarkdownImageProps {
@@ -58,14 +63,26 @@ const DEFAULT_WIDTH = 200;
 const DEFAULT_HEIGHT = 150;
 const DEFAULT_ASPECT = DEFAULT_WIDTH / DEFAULT_HEIGHT;
 /**
- * Uniform badge height (web). shields.io / GitHub render status badges at ~20px
- * tall. Dimensionless SVG badges therefore default to a FIXED 20px height with
- * width:auto so every badge in a row is the SAME height and its width scales to
- * the badge's own aspect ratio (instead of each shrinking to its own intrinsic
- * height as a squished flex item). Explicit width/height in the markdown still
- * win over this default.
+ * Uniform badge height (web AND native). shields.io / GitHub render status
+ * badges at ~20px tall. Dimensionless SVG badges therefore default to a FIXED
+ * 20px height with a proportional width so every badge in a row is the SAME
+ * height and its width scales to the badge's own aspect ratio (instead of each
+ * shrinking to its own intrinsic height as a squished flex item). Explicit
+ * width/height in the markdown still win over this default.
+ *
+ * Shared by both platforms: web feeds it to a DOM `<img>` (`height:20`,
+ * `width:auto`), native feeds it to `react-native-svg`'s `SvgXml`
+ * (`height={20}`, `width={20 * aspectRatio}`) — see the native SVG branch.
  */
 const DEFAULT_BADGE_HEIGHT = 20;
+/**
+ * Provisional badge width used on native ONLY while the SVG XML is still being
+ * fetched (to compute the real aspect ratio) or when the ratio can't be
+ * derived. A typical shields.io badge is ~4-5× wider than tall; 4.7 ≈ a
+ * single-segment NPM badge. Once the real aspect ratio resolves the width is
+ * replaced with `DEFAULT_BADGE_HEIGHT * ratio`.
+ */
+const FALLBACK_BADGE_ASPECT = 4.7;
 
 type RasterState = "loading" | "loaded" | "error";
 
@@ -88,41 +105,97 @@ export default function MarkdownImage({
   const [svgFailed, setSvgFailed] = useState(false);
   const [rasterState, setRasterState] = useState<RasterState>("loading");
 
+  // Native badge-row fix (Problem 1: uniform height). A dimensionless SVG badge
+  // (shields.io/GitHub status shield, no width/height in the markdown) must
+  // render at a UNIFORM 20px height with a PROPORTIONAL width on native. Unlike
+  // a browser `<img>`, react-native-svg sizes the SVG to the explicit width×
+  // height of its box and does NOT auto-derive the missing dimension from the
+  // SVG's intrinsic aspect ratio. We therefore fetch the badge's XML once,
+  // compute its aspect ratio (`svgAspectRatio`), and render `SvgXml` at
+  // height=20, width=20*ratio. `badgeXml` doubles as the rendered source so we
+  // don't fetch twice. While unresolved we use a provisional width; on fetch
+  // failure we fall through to the WebView path (which is sized to 20px too).
+  const resolvedUri = resolved.kind === "remote" ? resolved.uri : undefined;
+  const isDimensionlessSvgBadge =
+    Platform.OS !== "web" &&
+    !!resolvedUri &&
+    isSvgUrl(resolvedUri) &&
+    !(width && height);
+
+  const [badgeXml, setBadgeXml] = useState<string | null>(null);
+  const [badgeAspect, setBadgeAspect] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!isDimensionlessSvgBadge || !resolvedUri) return;
+    let cancelled = false;
+    // `fetchText` is react-native-svg's own URI fetcher (handles http(s)/file/
+    // data: URIs) — reusing it keeps decoding behaviour identical to SvgUri.
+    fetchText(resolvedUri)
+      .then((xml) => {
+        if (cancelled || !xml) return;
+        setBadgeXml(xml);
+        setBadgeAspect(svgAspectRatio(xml));
+      })
+      .catch(() => {
+        // Network/parse failure → flip to the WebView fallback (sized to 20px).
+        if (!cancelled) setSvgFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDimensionlessSvgBadge, resolvedUri]);
+
   // Helper to optionally wrap content in a Pressable that opens `href`.
-  // `inlineBadge` (web only): a nested badge `[![alt](img)](href)` is rendered
-  // as a DOM <img display:inline-block>. RN-web renders the wrapping Pressable
-  // as a flex View (the markdown paragraph lays its image-link children out in a
-  // `flexDirection:row; flexWrap:wrap` row). Without an explicit style the
+  // `inlineBadge`: a nested badge `[![alt](img)](href)`. The markdown paragraph
+  // lays its image-link children out in a `flexDirection:row; flexWrap:wrap` row,
+  // so each link/image wrapper is a FLEX ITEM. Without an explicit style the
   // wrapper became a flex item that grew/shrank to share the row width equally
-  // (`flex:1`), squishing every badge to a different sub-20px height on ONE
-  // never-wrapping line. Forcing the wrapper to `display:inline-block` +
-  // `flexGrow/Shrink:0` makes it size to its badge's content so the row's
+  // (RN/RN-web default `flex:1`), squishing every badge to a different height on
+  // ONE never-wrapping line. Forcing the wrapper to `flexGrow/Shrink:0` +
+  // `flexBasis:auto` makes it size to its badge's content so the row's
   // `flexWrap:wrap` actually wraps onto new lines when the viewport is exceeded.
-  // Native is untouched (the prop is only set from the web SVG branch).
+  // This now applies to BOTH platforms (Problem 2 / native badge-row wrapping):
+  // web renders the badge as a DOM <img>, native as a fixed-height SvgXml, and
+  // in both cases the wrapper must opt out of flex grow/shrink to wrap the row.
   const wrap = (
     child: React.ReactNode,
     inlineBadge = false,
+    badgeWidth?: number,
   ): React.ReactElement => {
-    const webBadge = inlineBadge && Platform.OS === "web";
+    // Native badge-row wrapping (Problem 2): the wrapper is a flex item of the
+    // `_badgeRow` (flexDirection:row; flexWrap:wrap; width:100%). On native
+    // Yoga, `flexBasis:auto` makes the wrapper derive its main size from its
+    // content — but when 10 wrappers' content overflows the line Yoga DISTRIBUTES
+    // the row's width equally across them (≈25px each) and the row never wraps,
+    // because an `auto` basis with no explicit width is treated as flexible. We
+    // therefore feed an EXPLICIT definite `flexBasis` (= the badge's pixel width)
+    // so Yoga knows each item's intrinsic main size; combined with flexShrink:0
+    // the items keep their width and the row wraps onto new lines once a line is
+    // full. Web is untouched (it gets `inlineBadgeWrap` without the basis; the
+    // DOM <img> already sizes intrinsically).
+    const badgeStyle =
+      Platform.OS !== "web" && badgeWidth != null
+        ? [styles.inlineBadgeWrap, { width: badgeWidth, flexBasis: badgeWidth }]
+        : styles.inlineBadgeWrap;
     if (href && onPressLink) {
       return (
         <Pressable
           testID={testID}
           accessibilityRole="link"
           onPress={() => onPressLink(href)}
-          style={webBadge ? styles.inlineBadgeWrap : undefined}
+          style={inlineBadge ? badgeStyle : undefined}
         >
           {child}
         </Pressable>
       );
     }
-    // No link. On web a bare badge <img> would otherwise be a direct flex item
-    // of the row container (default RN-web `flex:1 1 0%`, atomic r-flex-13awgt0),
-    // collapsing to an equal share and preventing the row from wrapping. Wrap it
-    // in a `flex:0` (→ CSS flex:0 0 auto) View so it sizes to its own content and
-    // the row's flexWrap:wrap can flow onto new lines. Native is unaffected.
-    if (webBadge) {
-      return <View style={styles.inlineBadgeWrap}>{child}</View>;
+    // No link. A bare badge would otherwise be a direct flex item of the row
+    // container (default `flex:1 1 0%`), collapsing to an equal share and
+    // preventing the row from wrapping. Wrap it in a `flex:0 0 auto` View so it
+    // sizes to its own content and the row's flexWrap:wrap can flow onto new
+    // lines. Applies to both web and native badges.
+    if (inlineBadge) {
+      return <View style={badgeStyle}>{child}</View>;
     }
     // The inner element carries the testID directly.
     return <>{child}</>;
@@ -207,6 +280,61 @@ export default function MarkdownImage({
         true,
       );
     }
+    // Native (Problem 1: uniform 20px height). `SvgUri`/`SvgXml` size the SVG to
+    // the EXPLICIT width×height of their box and do NOT auto-derive a missing
+    // dimension from the SVG's intrinsic aspect ratio — so a dimensionless badge
+    // forced to the 200×150 default box rendered as a giant, non-uniform block
+    // and the row never wrapped. For a dimensionless SVG badge we instead render
+    // a FIXED 20px-tall box whose width = 20 × (the badge's own aspect ratio,
+    // parsed from its viewBox/width/height via `svgAspectRatio`). Every badge in
+    // the row is therefore the SAME height, each takes its natural width, and the
+    // `flex:0 0 auto` wrapper lets the row's flexWrap:wrap break onto new lines.
+    if (isDimensionlessSvgBadge && !svgFailed) {
+      const ratio = badgeAspect ?? FALLBACK_BADGE_ASPECT;
+      const badgeW = DEFAULT_BADGE_HEIGHT * ratio;
+      return wrap(
+        <View
+          testID={href && onPressLink ? undefined : testID}
+          style={{
+            width: badgeW,
+            height: DEFAULT_BADGE_HEIGHT,
+            maxWidth: "100%",
+          }}
+        >
+          {badgeXml ? (
+            // We already fetched the XML to compute the ratio; render it directly
+            // (SvgXml, no second network round-trip) at the fixed badge box.
+            //
+            // Native badge-row vertical-spacing fix (Problem 1b). Previously this
+            // used `width="100%" height="100%"`: a PERCENTAGE size makes
+            // react-native-svg lay the native RNSVGSvgView out at the SVG's
+            // INTRINSIC pixel height (~150px for a shields badge) and report THAT
+            // up to Yoga as the child's measured main/cross size. The parent
+            // box's `height:20` clamps its OWN frame, but the wrapped `_badgeRow`
+            // line still took its cross-size from the oversized measured child,
+            // so each wrapped row sat ~160px below the previous one. Giving
+            // `SvgXml` EXPLICIT numeric dp dimensions (20 tall × 20*ratio wide)
+            // makes it lay out — and report to Yoga — at exactly the 20px badge
+            // box, collapsing the inter-row pitch to ~20px + rowGap. The badge
+            // still fills the box (badgeW = 20*ratio = the box width), so it is
+            // fully visible (detox `toBeVisible` ≥75% area) and uniform-height.
+            <SvgXml
+              xml={badgeXml}
+              width={badgeW}
+              height={DEFAULT_BADGE_HEIGHT}
+              onError={() => setSvgFailed(true)}
+            />
+          ) : null}
+        </View>,
+        // Problem 2 (wrapping): flex:0 0 auto wrapper with an EXPLICIT
+        // flexBasis (= badgeW) so Yoga keeps each badge's natural width on
+        // native and the row's flexWrap:wrap breaks onto new lines.
+        true,
+        badgeW,
+      );
+    }
+    // Non-badge SVG (explicit width/height, or a content SVG): keep the original
+    // SvgUri box driven by the supplied/derived dimensions.
     if (!svgFailed) {
       return wrap(
         <View
@@ -222,22 +350,30 @@ export default function MarkdownImage({
         </View>,
       );
     }
-    // SvgUri failed (native only; web is handled above).
-    // WebView fallback (native only): render the SVG URL inside a sized WebView.
-    const html = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>html,body{margin:0;padding:0;background:transparent;}img{width:100%;height:auto;}</style></head><body><img src="${uri}"/></body></html>`;
+    // SvgUri/SvgXml failed (native only; web is handled above).
+    // WebView fallback (native only): render the SVG URL inside a sized box. For
+    // a dimensionless badge the box is the uniform 20px-tall badge box so the
+    // fallback path stays consistent with the primary path above.
+    const fw = isDimensionlessSvgBadge
+      ? DEFAULT_BADGE_HEIGHT * (badgeAspect ?? FALLBACK_BADGE_ASPECT)
+      : w;
+    const fh = isDimensionlessSvgBadge ? DEFAULT_BADGE_HEIGHT : h;
+    const html = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>html,body{margin:0;padding:0;background:transparent;}img{width:100%;height:100%;}</style></head><body><img src="${uri}"/></body></html>`;
     return wrap(
       <View
         testID={href && onPressLink ? undefined : testID}
-        style={{ width: w, height: h, maxWidth: "100%" }}
+        style={{ width: fw, height: fh, maxWidth: "100%" }}
       >
         <WebView
           originWhitelist={["*"]}
           source={{ html, baseUrl: "" }}
-          style={{ width: w, height: h, backgroundColor: "transparent" }}
+          style={{ width: fw, height: fh, backgroundColor: "transparent" }}
           javaScriptEnabled
           scrollEnabled={false}
         />
       </View>,
+      isDimensionlessSvgBadge,
+      isDimensionlessSvgBadge ? fw : undefined,
     );
   }
 
@@ -301,15 +437,15 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
     overflow: "hidden",
   },
-  // Web badge-row wrapper (Problem 2). The parent row is
-  // `flexDirection:row; flexWrap:wrap`, so each link wrapper is a FLEX ITEM.
-  // RN-web's default for a View/Pressable is `flex:1 1 0%` (atomic class
-  // r-flex-13awgt0), which makes every badge collapse to an equal share and the
-  // row NEVER overflows/wraps. Defining the override via StyleSheet.create (not
-  // a raw inline object) makes RN-web emit a proper atomic override class.
-  // RN's `flex: 0` shorthand maps to CSS `flex: 0 0 auto`, so the wrapper sizes
-  // to its content and the row wraps onto new lines when the viewport is
-  // exceeded. Native is unaffected (this style is only applied on web).
+  // Badge-row wrapper (Problem 2), used on BOTH web and native. The parent row
+  // is `flexDirection:row; flexWrap:wrap`, so each link/image wrapper is a FLEX
+  // ITEM. The default for a View/Pressable is `flex:1 1 0%` (on RN-web the
+  // atomic class r-flex-13awgt0), which makes every badge collapse to an equal
+  // share and the row NEVER overflows/wraps. Defining the override via
+  // StyleSheet.create (not a raw inline object) makes RN-web emit a proper
+  // atomic override class. We use explicit longhands so the wrapper sizes to its
+  // content (flex:0 0 auto) and the row wraps onto new lines when the viewport
+  // is exceeded — on native the fixed-height SvgXml badge keeps its width too.
   inlineBadgeWrap: {
     // Explicit longhands (NOT `flex:0`): RN-web compiles `flex:0` to
     // `flexGrow:0; flexShrink:1; flexBasis:0%`, which still lets the badge

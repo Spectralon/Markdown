@@ -10,6 +10,14 @@ import { Platform, StyleSheet } from "react-native";
 
 import type { ThemeColors } from "@/presentation/theme/palettes";
 
+/**
+ * Small vertical gap between wrapped badge rows on native (Problem 1b). The
+ * per-badge SvgXml is now sized in explicit dp (see `MarkdownImage.tsx`) so each
+ * wrapped row is the true ~20px badge height; this adds a tidy gap between those
+ * rows. Native-only so the working web inline-block flow stays byte-identical.
+ */
+const NATIVE_BADGE_ROW_GAP = 4;
+
 export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
   StyleSheet.create({
     // Fix 3/6: single content column. The body is the markdown root; it owns
@@ -163,6 +171,35 @@ export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
       height: 1,
       marginVertical: 12,
     },
+    // §badge-wrap (native): MarkdownViewer's `textgroup` rule renders a
+    // badge/image-link-only run into a <View> carrying THIS style instead of the
+    // stock <RNText>. A row-wrap flex container with a bounded width (100% of the
+    // body content column) so its `flexShrink:0` badge children keep their
+    // natural width and wrap onto new lines once the row exceeds the viewport —
+    // the native counterpart of web's wrapping. `alignItems:flex-start` keeps the
+    // uniform 20px badges baseline-aligned at the top of each wrapped row.
+    _badgeRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "flex-start",
+      width: "100%",
+      columnGap: 4,
+      rowGap: NATIVE_BADGE_ROW_GAP,
+      marginBottom: 16,
+    },
+    // Each badge element is wrapped in this so it keeps its intrinsic width and
+    // never shrinks to an equal share of the row (the equal-share shrink is what
+    // crammed all badges onto one overflowing ~25px-each line). `flexShrink:0`
+    // + `alignSelf:flex-start` makes `_badgeRow`'s `flexWrap` wrap real overflow
+    // onto new rows — the native counterpart of web wrapping.
+    _badgeItem: {
+      flexGrow: 0,
+      flexShrink: 0,
+      flexBasis: "auto",
+      alignSelf: "flex-start",
+      maxWidth: "100%",
+      cursor: "pointer",
+    },
     // The markdown library wraps each rendered image/link in a View carrying
     // this style. On web that View inherits RN-web's default `flex:1 1 0%`,
     // which (inside the paragraph's `flexDirection:row;flexWrap:wrap` container)
@@ -171,10 +208,14 @@ export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
     // to `flex:0 0 auto` (web only) restores each badge's natural content width
     // and lets the row wrap. Native is untouched.
     image: {
-      marginVertical: 4,
+      // Native badge-row vertical-spacing fix (Problem 1b): the stock
+      // `blocklink` rule renders `<View style={styles.image}>` around every
+      // badge, and this `marginVertical` added 8px to each wrapped row's pitch.
+      // GitHub-style badge rows pack tight, so drop the vertical margin.
+      marginVertical: 0,
       maxWidth: "100%",
-      ...(Platform.OS === "web"
-        ? { flexGrow: 0, flexShrink: 0, flexBasis: "auto" as const }
-        : null),
+      flexGrow: 0,
+      flexShrink: 0,
+      flexBasis: "auto" as const,
     },
   });

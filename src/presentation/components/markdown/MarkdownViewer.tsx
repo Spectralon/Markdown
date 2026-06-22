@@ -319,6 +319,78 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
     // sibling is raw HTML, concatenate the whole run's `content` back into ONE
     // HTML string and parse it once so links/anchors re-balance correctly. When
     // there is no raw HTML, fall through to the stock textgroup rendering.
+    // §badge-wrap (Problem 2 / native badge-row wrapping). markdown-it lays a
+    // shields.io badge row out as ONE paragraph whose inline children are the
+    // image-link tokens (`[![](svg)](href)`) interleaved with whitespace
+    // softbreaks/text; each badge's ALT text becomes its OWN textgroup, so the
+    // badges themselves are DIRECT children of the paragraph (NOT of a
+    // textgroup — confirmed on-device). The stock `paragraph` rule renders a
+    // <View style={paragraph}>, but our `markdownStyles.paragraph` override
+    // (merged via mergeStyle) strips the library's flexDirection:row/
+    // flexWrap:wrap, so the badge Views/Pressables lay out in a column-ish,
+    // non-wrapping run that overflows one line. When EVERY meaningful inline
+    // child is a badge (image or image-only link), render the rendered badge
+    // elements into a bounded-width row-wrap <View> (_badgeRow) so the row wraps
+    // onto new lines, matching web. Whitespace softbreak/text children are
+    // dropped (they'd inject stray <Text> gaps into the flex row). Non-badge
+    // paragraphs fall through to the stock renderer untouched.
+    paragraph: (
+      node: any,
+      children: React.ReactNode[],
+      parent: any,
+      styles: Record<string, any>,
+    ) => {
+      const kids: any[] = node.children ?? [];
+      // `cleanupTokens` marks each `[![alt](svg)](href)` badge as a BLOCK
+      // `blocklink` (the image inside it is block, which promotes the link).
+      // Whitespace/softbreaks between badges become tiny inline `textgroup`s.
+      // A badge row is therefore a paragraph whose only meaningful (non-empty)
+      // children are `blocklink`/`image` nodes — the interleaved `textgroup`s
+      // are whitespace-only.
+      const isBadge = (c: any) =>
+        c?.type === "blocklink" || c?.type === "image";
+      const isWhitespaceGroup = (c: any) => {
+        if (c?.type !== "textgroup") return false;
+        const tgKids: any[] = c?.children ?? [];
+        return tgKids.every(
+          (k) =>
+            k?.type === "softbreak" ||
+            k?.type === "hardbreak" ||
+            (k?.type === "text" && /^\s*$/.test(k?.content ?? "")),
+        );
+      };
+      const badgeKids = kids.filter(isBadge);
+      const isBadgeRun =
+        badgeKids.length > 1 &&
+        kids.every((c) => isBadge(c) || isWhitespaceGroup(c));
+      if (isBadgeRun) {
+        // The library renders `children` 1:1 with `node.children`; keep only the
+        // badge elements, dropping the whitespace textgroup <Text> elements.
+        const badges = kids
+          .map((kid, i) => ({ kid, el: (children as any[])[i] }))
+          .filter(({ kid }) => isBadge(kid))
+          .map(({ el }) => el)
+          .filter((el) => React.isValidElement(el));
+        return (
+          <RNView key={node.key} style={styles._badgeRow}>
+            {badges.map((el, i) => (
+              // Pin each badge to its natural width so it does NOT flex-shrink to
+              // an equal share of the row — that shrink is exactly what kept all
+              // badges crammed onto one ~25px-each overflowing line. `flexShrink:0`
+              // lets the row's `flexWrap:wrap` push overflow onto new lines.
+              <RNView key={i} style={styles._badgeItem}>
+                {el}
+              </RNView>
+            ))}
+          </RNView>
+        );
+      }
+      return (
+        <RNView key={node.key} style={styles._VIEW_SAFE_paragraph ?? styles.paragraph}>
+          {children}
+        </RNView>
+      );
+    },
     textgroup: (
       node: any,
       children: React.ReactNode[],

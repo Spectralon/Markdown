@@ -32,6 +32,7 @@ export type { ResolvedSrc } from "./srcResolver";
 
 export { isSvgUrl } from "./isSvgUrl";
 export { rewriteGithubBlobToRaw } from "./githubRawUrl";
+export { svgAspectRatio } from "./svgAspectRatio";
 
 /**
  * Convenience: parse a raw HTML fragment and apply the §11.9 allow-list in one
