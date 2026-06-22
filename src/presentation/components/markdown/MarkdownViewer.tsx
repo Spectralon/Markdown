@@ -376,6 +376,44 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         // headings (the plain `headingN` carries text-only props).
         const headingStyle =
           styles[`_VIEW_SAFE_heading${level}`] ?? styles[`heading${level}`];
+        // Inline-badge headings (e.g. `## Contributors [![…]](…) [![…]](…)`):
+        // the badges arrive as `blocklink`/`image` children alongside the text
+        // `textgroup`. The plain heading `<RNView>` has no flexDirection/flexWrap,
+        // so on RN-web it lays the badges out as a single non-wrapping row that
+        // overflows off-screen (and on native they cram onto one line). When any
+        // inline badge is present, render the heading as a wrapping flex row and
+        // pin each badge to its natural width via `_badgeItem` so the row wraps —
+        // the same mechanism the `paragraph` badge-row fix uses. Heading text
+        // groups stay as ordinary inline `<RNText>` siblings. The `MarkdownImage`
+        // elements (and their `markdown-html-image-<index>` testIDs) are only
+        // re-parented, never replaced.
+        const kids: any[] = node.children ?? [];
+        const isBadge = (c: any) =>
+          c?.type === "blocklink" || c?.type === "image";
+        const hasBadge = kids.some(isBadge);
+        if (hasBadge) {
+          const items = kids
+            .map((kid, i) => ({ kid, el: (children as any[])[i] }))
+            .filter(({ el }) => React.isValidElement(el))
+            .map(({ kid, el }, i) =>
+              isBadge(kid) ? (
+                <RNView key={`b-${i}`} style={styles._badgeItem}>
+                  {el}
+                </RNView>
+              ) : (
+                el
+              ),
+            );
+          return (
+            <RNView
+              key={node.key}
+              style={[headingStyle, styles._headingBadgeRow]}
+              onLayout={onLayout}
+            >
+              {items}
+            </RNView>
+          );
+        }
         return (
           <RNView key={node.key} style={headingStyle} onLayout={onLayout}>
             {children}
