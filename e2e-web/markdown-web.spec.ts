@@ -132,6 +132,58 @@ test("theme toggle changes the theme (background changes)", async ({
   );
 });
 
+test("full-width banner link wrapper spans the content column (regression)", async ({
+  page,
+}) => {
+  // Regression lock for the zero-width banner bug: a linked full-width raster
+  // banner (`<a href><img>`, no dims) must render its `role="link"` wrapper at
+  // ~full content-column width instead of collapsing to ~0 (the shrink-wrapped
+  // ancestor chain bug). We assert on the WRAPPER box width (web `width:100%`),
+  // NOT on the remote image bytes loading, so the check is network-independent
+  // and non-flaky.
+  await openFixture(page);
+  const viewer = page.locator('[data-testid="markdown-viewer"]');
+  await expect(viewer).toBeVisible();
+
+  // Find the link wrapper whose anchored target is the banner href and which
+  // contains the banner image (alt="Full-width banner"). RN-web renders the
+  // Pressable as a `role="link"` element and the alt onto the image node.
+  const result = await viewer.evaluate((root) => {
+    const viewerWidth = (root as HTMLElement).getBoundingClientRect().width;
+    // The banner image carries alt="Full-width banner" (RN <Image> →
+    // aria-label / alt, or background-image with an a11y label). Walk up from
+    // any node referencing that label to the nearest role="link" ancestor.
+    const all = Array.from(root.querySelectorAll<HTMLElement>("*"));
+    const imgish = all.find(
+      (el) =>
+        el.getAttribute("alt") === "Full-width banner" ||
+        el.getAttribute("aria-label") === "Full-width banner",
+    );
+    let node: HTMLElement | null = imgish ?? null;
+    let link: HTMLElement | null = null;
+    while (node && node !== root) {
+      if (node.getAttribute("role") === "link") {
+        link = node;
+        break;
+      }
+      node = node.parentElement;
+    }
+    return {
+      viewerWidth,
+      linkFound: !!link,
+      linkWidth: link ? link.getBoundingClientRect().width : 0,
+    };
+  });
+
+  expect(result.linkFound, "banner link wrapper should exist").toBe(true);
+  // Wrapper should occupy most of the content column (allow padding/margins),
+  // i.e. clearly non-zero and near full width — not the ~0 collapse of the bug.
+  expect(
+    result.linkWidth,
+    `banner link width ${result.linkWidth} vs viewer ${result.viewerWidth}`,
+  ).toBeGreaterThan(result.viewerWidth * 0.5);
+});
+
 test("browser Back returns from viewer to picker", async ({ page }) => {
   await openFixture(page);
   await expect(page.locator('[data-testid="markdown-viewer"]')).toBeVisible();

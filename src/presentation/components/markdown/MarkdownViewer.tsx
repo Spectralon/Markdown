@@ -23,6 +23,7 @@ import React, { useCallback, useMemo, useRef } from "react";
 import {
   LayoutChangeEvent,
   Linking,
+  Platform,
   ScrollView,
   Text as RNText,
   View as RNView,
@@ -33,9 +34,14 @@ import { Highlight, themes } from "prism-react-renderer";
 import {
   slugify,
   extractText,
+  isElement,
   isMermaidFence,
+  isSvgUrl,
   parseAndSanitizeHtml,
+  parseImgAttrs,
   replaceEmojiShortcodes,
+  rewriteGithubBlobToRaw,
+  type HtmlNode,
 } from "@/domain";
 
 import { useTheme } from "@/presentation/hooks/useTheme";
@@ -117,6 +123,53 @@ const parseImageDimension = (raw: unknown): number | undefined => {
   if (typeof raw !== "string") return undefined;
   const n = parseInt(raw.replace(/px$/i, ""), 10);
   return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
+/** Non-whitespace nodes only (drop blank text nodes between elements). */
+const significantNodes = (nodes: HtmlNode[]): HtmlNode[] =>
+  nodes.filter((n) => !(n.type === "text" && n.value.trim() === ""));
+
+/**
+ * True when `img` attrs describe a FULL-WIDTH raster banner: a remote, NON-SVG
+ * source with NO explicit width/height. This is exactly the branch in
+ * `MarkdownImage` that renders `{ width:'100%', aspectRatio, alignSelf:'stretch' }`.
+ * Badges (SVG) and explicit-dimension images return false, so they are NOT
+ * stretched.
+ */
+const isFullWidthRasterImg = (attrs: Record<string, string>): boolean => {
+  const { src, width, height } = parseImgAttrs(attrs);
+  if (width != null || height != null) return false;
+  if (!src) return false;
+  const resolved = rewriteGithubBlobToRaw(src.trim());
+  return !isSvgUrl(resolved);
+};
+
+/**
+ * Full-width-banner web fix (textgroup level). An inline `<a href><img></a>`
+ * (or bare `<img>`) with no dims is rejoined into a single `html_inline` run and
+ * wrapped by the `textgroup` rule in an RN-web `<Text>` (the `dir="auto"` div).
+ * That Text shrink-wraps, so the banner's `width:'100%'` collapses to ~0. We
+ * detect when the rejoined HTML is SOLELY such a full-width raster banner and
+ * (web only) stretch the wrapping Text to the content column. Ordinary inline
+ * text, inline links, and badge runs do NOT match → they stay normal flow.
+ */
+const isSoleFullWidthImageHtml = (html: string): boolean => {
+  const nodes = significantNodes(parseAndSanitizeHtml(html));
+  if (nodes.length !== 1) return false;
+  const only = nodes[0];
+  if (!isElement(only)) return false;
+  if (only.tag === "img") return isFullWidthRasterImg(only.attrs);
+  if (only.tag === "a") {
+    const kids = significantNodes(only.children);
+    if (kids.length !== 1) return false;
+    const child = kids[0];
+    return (
+      isElement(child) &&
+      child.tag === "img" &&
+      isFullWidthRasterImg(child.attrs)
+    );
+  }
+  return false;
 };
 
 interface MarkdownViewerProps {
@@ -412,12 +465,25 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
       const rejoined = kids
         .map((c) => (typeof c?.content === "string" ? c.content : ""))
         .join("");
+      // Full-width-banner web fix (textgroup level): when this inline HTML run is
+      // SOLELY a full-width raster banner (`<a href><img></a>` / bare `<img>`, no
+      // dims, non-SVG), stretch the wrapping Text to the content column on web so
+      // the image's `width:'100%'` has a definite parent (the Text otherwise
+      // shrink-wraps and the banner collapses to ~0). Ordinary inline text/links
+      // and badge runs don't match → they keep normal inline flow. Native is
+      // untouched (the image's Yoga `alignSelf:'stretch'` already works).
+      const fullWidthImage =
+        Platform.OS === "web" && isSoleFullWidthImageHtml(rejoined);
       // Inline HTML run: thread the active theme color onto the wrapping Text so
       // HTML text isn't stuck on the library's default black (Fix 2).
       return (
         <RNText
           key={node.key}
-          style={[styles.textgroup as any, { color: colors.primaryText }]}
+          style={[
+            styles.textgroup as any,
+            { color: colors.primaryText },
+            fullWidthImage ? { width: "100%" } : null,
+          ]}
         >
           {renderHtml(rejoined, true, `${node.key}-html`)}
         </RNText>

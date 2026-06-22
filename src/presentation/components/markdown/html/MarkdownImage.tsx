@@ -104,6 +104,17 @@ export default function MarkdownImage({
 
   const [svgFailed, setSvgFailed] = useState(false);
   const [rasterState, setRasterState] = useState<RasterState>("loading");
+  // Full-width raster fix: when a raster `<img>` has NO explicit width/height
+  // (the linked banner case), we render it at `width:'100%'` of the content
+  // column and drive its height via RN's `aspectRatio` style (works on native
+  // AND web). The TRUE intrinsic ratio isn't known at first paint, so we measure
+  // the remote bytes' real pixel size with `Image.getSize` and store the derived
+  // ratio here. Until it resolves we fall back to DEFAULT_ASPECT (placeholder
+  // only — the FINAL state is full-width + true ratio). Explicit-dimension
+  // images never enter this path (see `needsIntrinsicMeasure`).
+  const [intrinsicAspect, setIntrinsicAspect] = useState<number | undefined>(
+    undefined,
+  );
 
   // Native badge-row fix (Problem 1: uniform height). A dimensionless SVG badge
   // (shields.io/GitHub status shield, no width/height in the markdown) must
@@ -145,6 +156,34 @@ export default function MarkdownImage({
     };
   }, [isDimensionlessSvgBadge, resolvedUri]);
 
+  // Full-width raster fix: measure the remote raster's TRUE intrinsic pixel size
+  // so a dimensionless banner renders at width:'100%' with its real aspectRatio
+  // (instead of the hard-coded 200×1.3333 fallback). Only fires for a remote,
+  // NON-SVG image WITHOUT explicit width/height. `Image.getSize` is RN's
+  // standard async measure for a remote URI and resolves identically on native
+  // and react-native-web, so the layout intent is platform-independent.
+  const needsIntrinsicMeasure =
+    !!resolvedUri && !isSvgUrl(resolvedUri) && !(width && height);
+
+  useEffect(() => {
+    if (!needsIntrinsicMeasure || !resolvedUri) return;
+    let cancelled = false;
+    Image.getSize(
+      resolvedUri,
+      (w, h) => {
+        if (cancelled || !w || !h) return;
+        setIntrinsicAspect(w / h);
+      },
+      () => {
+        // Measure failed (network/decode) — keep the placeholder ratio; the
+        // raster onError state machine handles a truly broken image.
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [needsIntrinsicMeasure, resolvedUri]);
+
   // Helper to optionally wrap content in a Pressable that opens `href`.
   // `inlineBadge`: a nested badge `[![alt](img)](href)`. The markdown paragraph
   // lays its image-link children out in a `flexDirection:row; flexWrap:wrap` row,
@@ -161,6 +200,7 @@ export default function MarkdownImage({
     child: React.ReactNode,
     inlineBadge = false,
     badgeWidth?: number,
+    fullWidth = false,
   ): React.ReactElement => {
     // Native badge-row wrapping (Problem 2): the wrapper is a flex item of the
     // `_badgeRow` (flexDirection:row; flexWrap:wrap; width:100%). On native
@@ -177,13 +217,27 @@ export default function MarkdownImage({
       Platform.OS !== "web" && badgeWidth != null
         ? [styles.inlineBadgeWrap, { width: badgeWidth, flexBasis: badgeWidth }]
         : styles.inlineBadgeWrap;
+    // Full-width-banner web fix. On web a linked full-width raster banner
+    // (`<a href><img></a>`, no explicit dims) renders the image at
+    // `width:'100%'`, but that percentage resolves against THIS Pressable
+    // (RN-web's `role="link"` div). The Pressable shrink-wraps its content, so
+    // the image's 100% collapses to ~0. Stretch the link wrapper to the full
+    // content column (web only) so the chain has a definite width. Scoped to the
+    // full-width raster branch ONLY (callers pass `fullWidth`); badges pass
+    // `inlineBadge` instead and must stay shrink-wrapped side-by-side. Native is
+    // untouched (Yoga `alignSelf:'stretch'` on the image already works).
+    const linkStyle = inlineBadge
+      ? badgeStyle
+      : fullWidth && Platform.OS === "web"
+        ? styles.fullWidthLinkWrap
+        : undefined;
     if (href && onPressLink) {
       return (
         <Pressable
           testID={testID}
           accessibilityRole="link"
           onPress={() => onPressLink(href)}
-          style={inlineBadge ? badgeStyle : undefined}
+          style={linkStyle}
         >
           {child}
         </Pressable>
@@ -378,15 +432,36 @@ export default function MarkdownImage({
   }
 
   // --- Raster path (Fix 4): explicit state machine + visible error box. ---
-  // Never 0×0: default width + aspect ratio when dimensions are missing.
-  const boxWidth = width ?? (height ? undefined : DEFAULT_WIDTH);
-  const boxHeight = height ?? undefined;
-  const sizeStyle =
+  // Full-width raster fix. Three cases (never 0×0):
+  //  1. Explicit width&height in the markdown/HTML → honour them verbatim
+  //     ({ width, height }) — unchanged behaviour, do NOT force 100%.
+  //  2. Only one of width/height → keep the single dimension + DEFAULT_ASPECT
+  //     fallback (legacy behaviour; rare for our inputs).
+  //  3. NO explicit dimensions (the linked banner) → render at width:'100%' of
+  //     the content column and drive height via the RN `aspectRatio` style using
+  //     the image's MEASURED intrinsic ratio (Image.getSize). Until measurement
+  //     resolves we use DEFAULT_ASPECT as a placeholder ratio so there's never a
+  //     0-height box; the FINAL state is full-width + true ratio. `aspectRatio`
+  //     is honoured by Yoga on native and by RN-web, so layout intent is
+  //     platform-independent.
+  const isFullWidthRaster = !width && !height;
+  const sizeStyle: Record<string, unknown> =
     width && height
       ? { width, height }
-      : boxWidth
-        ? { width: boxWidth, aspectRatio: DEFAULT_ASPECT }
-        : { width: DEFAULT_WIDTH, aspectRatio: DEFAULT_ASPECT };
+      : isFullWidthRaster
+        ? {
+            width: "100%",
+            aspectRatio: intrinsicAspect ?? DEFAULT_ASPECT,
+            // `rasterWrap` pins `alignSelf:flex-start` (so badges shrink-wrap).
+            // For a full-width banner we must opt back into stretching to the
+            // content column, otherwise `width:'100%'` resolves against a
+            // shrink-wrapped parent and collapses. `maxWidth:'100%'` still caps.
+            alignSelf: "stretch",
+          }
+        : {
+            width: width ?? DEFAULT_WIDTH,
+            aspectRatio: DEFAULT_ASPECT,
+          };
 
   if (rasterState === "error") {
     return wrap(
@@ -405,6 +480,9 @@ export default function MarkdownImage({
           {alt ? `🖼 ${alt}` : "🖼 image unavailable"}
         </Text>
       </View>,
+      false,
+      undefined,
+      isFullWidthRaster,
     );
   }
 
@@ -427,6 +505,12 @@ export default function MarkdownImage({
         </View>
       ) : null}
     </View>,
+    false,
+    undefined,
+    // Full-width-banner web fix: stretch the `href` Pressable to the content
+    // column for the dimensionless raster banner so its `width:'100%'` image
+    // has a definite parent. Explicit-dimension images never enter this branch.
+    isFullWidthRaster,
   );
 }
 
@@ -457,6 +541,15 @@ const styles = StyleSheet.create({
     flexBasis: "auto",
     alignSelf: "flex-start",
     maxWidth: "100%",
+  },
+  // Full-width-banner web link wrapper. Applied (web only) to the `role="link"`
+  // Pressable around a dimensionless raster banner so the image's `width:'100%'`
+  // resolves against the full content column instead of the shrink-wrapped link
+  // box. Badges/inline links never get this (they pass `inlineBadge`), so they
+  // stay shrink-wrapped side-by-side.
+  fullWidthLinkWrap: {
+    width: "100%",
+    alignSelf: "stretch",
   },
   loadingOverlay: {
     position: "absolute",
