@@ -562,11 +562,11 @@ function collectText(node: HtmlNode): string {
 }
 
 function alignToStyle(align: Align): {
-  view: { alignItems?: "center" | "flex-end" | "flex-start" };
+  view: { alignItems?: "center" | "flex-end" | "flex-start", justifyContent?: "center" };
   text: { textAlign?: "center" | "right" | "left" };
 } {
   if (align === "center") {
-    return { view: { alignItems: "center" }, text: { textAlign: "center" } };
+    return { view: { alignItems: "center", justifyContent: "center" }, text: { textAlign: "center" } };
   }
   if (align === "right") {
     return { view: { alignItems: "flex-end" }, text: { textAlign: "right" } };
