@@ -9,9 +9,20 @@
  * The vertical anchor uses the safe-area BOTTOM inset (ThemeToggle uses the TOP
  * inset) so it clears the navigation bar / gesture area in any orientation.
  *
- * Presentational only: visibility and the scroll action are owned by the parent
- * (the scroll container in `MarkdownViewer`). It renders nothing when `visible`
- * is false, so it never intercepts touches at the top of the document.
+ * PERFORMANCE CONTRACT (the whole point of this component):
+ * Visibility is owned HERE, not by the parent MarkdownViewer. MarkdownViewer
+ * renders the entire (expensive) markdown AST, so driving the button's
+ * appear/disappear via parent React state forced a full-document re-render on
+ * every scroll threshold crossing — tanking FPS. Instead, the parent grabs a
+ * ref and calls `setVisible(boolean)` imperatively from its scroll listener.
+ * That setState lands on THIS tiny component only; the markdown tree never
+ * re-renders on scroll.
+ *
+ * It also NEVER unmounts: it stays mounted and fades/slides via an
+ * `Animated.Value` driven by the NATIVE driver (opacity + translateY), so
+ * showing/hiding does no layout work and runs off the JS thread. Touch
+ * interception while hidden is prevented with `pointerEvents` (toggled with the
+ * animated value), not by conditionally rendering `null`.
  *
  * The up-arrow glyph is drawn with a styled `Text` (matching how the codebase
  * already renders text-based affordances) to avoid adding a vector-icon
@@ -20,37 +31,80 @@
  *
  * testID: `scroll-to-top-button` (Detox/accessibility contract).
  */
-import React from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
+import React, {
+  forwardRef,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import { Animated, Pressable, StyleSheet, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "@/presentation/hooks/useTheme";
 
+export interface ScrollToTopButtonHandle {
+  /** Imperatively toggle visibility WITHOUT re-rendering the parent. */
+  setVisible: (visible: boolean) => void;
+}
+
 interface ScrollToTopButtonProps {
-  visible: boolean;
   onPress: () => void;
 }
 
-export default function ScrollToTopButton({
-  visible,
-  onPress,
-}: ScrollToTopButtonProps) {
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+const ScrollToTopButton = forwardRef<
+  ScrollToTopButtonHandle,
+  ScrollToTopButtonProps
+>(function ScrollToTopButton({ onPress }, ref) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
 
-  if (!visible) return null;
+  // Animated progress: 0 = hidden, 1 = shown. Native-driven so the fade/slide
+  // runs off the JS thread and costs no layout work.
+  const progress = useRef(new Animated.Value(0)).current;
+
+  // `pointerEvents` is the ONLY thing kept in React state here, and it lives on
+  // this tiny component (never the markdown tree). It flips once per threshold
+  // crossing so the hidden button can't intercept touches near the top.
+  const [interactive, setInteractive] = useState(false);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setVisible: (visible: boolean) => {
+        setInteractive(visible);
+        Animated.timing(progress, {
+          toValue: visible ? 1 : 0,
+          duration: 150,
+          useNativeDriver: true,
+        }).start();
+      },
+    }),
+    [progress],
+  );
+
+  const translateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [8, 0],
+  });
 
   return (
-    <Pressable
+    <AnimatedPressable
       testID="scroll-to-top-button"
       accessibilityRole="button"
       accessibilityLabel="Scroll to top"
+      accessibilityElementsHidden={!interactive}
+      importantForAccessibility={interactive ? "auto" : "no-hide-descendants"}
+      pointerEvents={interactive ? "auto" : "none"}
       onPress={onPress}
       style={[
         styles.button,
         {
           backgroundColor: colors.surfaceVariant,
           bottom: insets.bottom + 8,
+          opacity: progress,
+          transform: [{ translateY }],
         },
       ]}
     >
@@ -60,9 +114,11 @@ export default function ScrollToTopButton({
       >
         ↑
       </Text>
-    </Pressable>
+    </AnimatedPressable>
   );
-}
+});
+
+export default ScrollToTopButton;
 
 const styles = StyleSheet.create({
   // Mirrors ThemeToggle.styles.button (size/radius/offset/elevation/shadow) so

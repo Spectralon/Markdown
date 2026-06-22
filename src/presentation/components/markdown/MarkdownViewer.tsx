@@ -19,8 +19,9 @@
  * routing (Linking.openURL) — i.e. view-local navigation of the rendered doc.
  * Data fetching / store I/O is NOT here (it lives in the store/hooks/use-cases).
  */
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef } from "react";
 import {
+  Animated,
   LayoutChangeEvent,
   Linking,
   NativeScrollEvent,
@@ -55,7 +56,9 @@ import MermaidDiagram from "./MermaidDiagram";
 import Collapsible from "./html/Collapsible";
 import HtmlRenderer, { type HtmlCounters } from "./html/HtmlRenderer";
 import MarkdownImage from "./html/MarkdownImage";
-import ScrollToTopButton from "@/presentation/components/ScrollToTopButton";
+import ScrollToTopButton, {
+  type ScrollToTopButtonHandle,
+} from "@/presentation/components/ScrollToTopButton";
 
 // Scroll offset (px) past which the floating "scroll to top" button appears.
 // Kept small so the affordance shows soon after the user leaves the top, but
@@ -200,27 +203,54 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
 
   // Outer scroll container ref + a registry mapping heading slug -> Y offset.
   // Headings record their measured Y via onLayout; in-document `#anchor` links
-  // look the slug up here and scroll the ScrollView to that offset.
+  // look the slug up here and scroll the ScrollView to that offset. The ref is
+  // an Animated.ScrollView; in this RN version its instance exposes `scrollTo`
+  // directly (same imperative API as a plain ScrollView), so anchor scrolling
+  // and scroll-to-top keep working unchanged.
   const scrollViewRef = useRef<ScrollView>(null);
   const headingPositionsRef = useRef<Record<string, number>>({});
 
-  // Local (not global) scroll-position state driving the floating
-  // "scroll to top" button. Kept component-local per the project rule to keep
-  // state close to where it's used and avoid unnecessary global store churn.
-  const [showScrollToTop, setShowScrollToTop] = useState(false);
+  // Floating "scroll to top" button handle. Visibility is driven IMPERATIVELY
+  // through this ref (button.setVisible) instead of MarkdownViewer state, so
+  // crossing the threshold does NOT re-render the (expensive) markdown AST tree.
+  const scrollButtonRef = useRef<ScrollToTopButtonHandle>(null);
 
-  // Toggle the button on scroll. `scrollEventThrottle={16}` (~60fps) keeps this
-  // cheap; we only flip React state when crossing the threshold, so most scroll
-  // events cause no re-render.
-  const handleScroll = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const y = e.nativeEvent.contentOffset.y;
-      setShowScrollToTop((prev) => {
-        const next = y > SCROLL_TO_TOP_THRESHOLD;
-        return prev === next ? prev : next;
-      });
-    },
-    [],
+  // Native-driven animated scroll offset. `Animated.event` writes contentOffset.y
+  // straight into this value via the native driver (no JS-thread setState per
+  // frame). It is intentionally NOT consumed for rendering here — only the
+  // `listener` reads it to flip the button's visibility imperatively.
+  const scrollY = useRef(new Animated.Value(0)).current;
+
+  // Remembers which side of the threshold we were last on, so we only issue an
+  // imperative setVisible call when the boundary is actually crossed (not on
+  // every scroll frame). Lives in a ref → never triggers a re-render.
+  const wasPastThresholdRef = useRef(false);
+
+  // JS listener attached to the native Animated.event. It reads the live offset
+  // and toggles the isolated button component when (and only when) the 200px
+  // threshold is crossed. Crucially it calls NO setState on MarkdownViewer, so
+  // the markdown tree never re-renders on scroll.
+  const onScroll = useMemo(
+    () =>
+      Animated.event(
+        [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+        {
+          // Native driver for scroll events is unsupported on RN-web (it would
+          // warn and fall back), so only enable it on native. The button's own
+          // opacity/transform animation always uses the native driver — that IS
+          // supported on web — so visibility stays smooth on every platform.
+          useNativeDriver: Platform.OS !== "web",
+          listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+            const y = e.nativeEvent.contentOffset.y;
+            const past = y > SCROLL_TO_TOP_THRESHOLD;
+            if (past !== wasPastThresholdRef.current) {
+              wasPastThresholdRef.current = past;
+              scrollButtonRef.current?.setVisible(past);
+            }
+          },
+        },
+      ),
+    [scrollY],
   );
 
   const scrollToTop = useCallback(() => {
@@ -668,12 +698,12 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
     // floats over the screen. The wrapper takes `flex: 1` so the ScrollView
     // still fills the available space exactly as before.
     <RNView style={{ flex: 1 }}>
-      <ScrollView
-        ref={scrollViewRef}
+      <Animated.ScrollView
+        ref={scrollViewRef as React.Ref<any>}
         testID="markdown-viewer"
         style={{ flex: 1, backgroundColor: colors.background }}
         contentContainerStyle={{ paddingBottom: 32 }}
-        onScroll={handleScroll}
+        onScroll={onScroll}
         scrollEventThrottle={16}
       >
         <Markdown
@@ -685,8 +715,8 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         >
           {content}
         </Markdown>
-      </ScrollView>
-      <ScrollToTopButton visible={showScrollToTop} onPress={scrollToTop} />
+      </Animated.ScrollView>
+      <ScrollToTopButton ref={scrollButtonRef} onPress={scrollToTop} />
     </RNView>
   );
 }
