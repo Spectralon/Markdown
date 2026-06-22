@@ -70,6 +70,14 @@ export interface HtmlRendererProps {
    * (Fix 3). Set internally by the `<code>` branch; defaults to false.
    */
   inCode?: boolean;
+  /**
+   * Problem 2: set while rendering the text children of an `<a>` so nested
+   * inline elements (`<b>`/`<strong>`/`<span>`/bare text) inherit the LINK color
+   * + underline like a markdown `[text](url)` link, instead of falling back to
+   * `primaryText` (which previously let `<b>` override the anchor's blue). Bold/
+   * italic weight is preserved; only the color + underline are forced.
+   */
+  linkColor?: string;
 }
 
 /** Recursion safety net (§11.10 deeply-nested HTML). */
@@ -78,6 +86,38 @@ const MAX_DEPTH = 32;
 const BOLD_TAGS = new Set(["b", "strong"]);
 const ITALIC_TAGS = new Set(["i", "em"]);
 const HEADING_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+
+/**
+ * HTML heading tag → markdownStyles key (Problem 3). `createMarkdownStyles`
+ * names its heading styles `heading1`..`heading6`, NOT `h1`..`h6`, so the old
+ * `ctx.headingStyles[tag]` lookup always missed and HTML `<h1>` fell back to a
+ * default ~14px Text instead of GitHub's 2em=32px. Map the tag to the right key
+ * (and its `_VIEW_SAFE_` flattened variant the library generates).
+ */
+const HEADING_STYLE_KEY: Record<string, string> = {
+  h1: "heading1",
+  h2: "heading2",
+  h3: "heading3",
+  h4: "heading4",
+  h5: "heading5",
+  h6: "heading6",
+};
+
+/**
+ * Font sizes for HTML headings (Problem 3) — kept in sync with the markdown
+ * heading styles in `markdownStyles.ts` (h1 32, h2 24, h3 20, h4 16, h5 14,
+ * h6 13). Used as a guaranteed floor so the size is correct even if the caller
+ * passes no `headingStyles` (e.g. unit tests). Font-WEIGHT is left to the
+ * resolved heading style / the existing bold treatment (unchanged per task).
+ */
+const HEADING_FONT_SIZE: Record<string, number> = {
+  h1: 32,
+  h2: 24,
+  h3: 20,
+  h4: 16,
+  h5: 14,
+  h6: 13,
+};
 
 export default function HtmlRenderer(props: HtmlRendererProps) {
   return <>{renderNodes(props.nodes, props, 0, "root")}</>;
@@ -109,8 +149,10 @@ function renderNode(
     const value = ctx.inCode
       ? node.value
       : replaceEmojiShortcodes(node.value);
+    // Problem 2: inside an `<a>` (ctx.linkColor set) bare text inherits the link
+    // color + underline so HTML links look like markdown links.
     return (
-      <Text key={key} style={{ color: ctx.colors.primaryText }}>
+      <Text key={key} style={linkTextStyle(ctx)}>
         {value}
       </Text>
     );
@@ -128,15 +170,17 @@ function renderNode(
 
   // --- Inline phrasing tags (work in both inline & block via nested Text) ---
   if (BOLD_TAGS.has(tag)) {
+    // Problem 2: inside an `<a>`, keep the bold weight BUT inherit the link
+    // color + underline (don't let bold override the anchor blue).
     return (
-      <Text key={key} style={{ fontWeight: "bold", color: ctx.colors.primaryText }}>
+      <Text key={key} style={[{ fontWeight: "bold" }, linkTextStyle(ctx)]}>
         {renderInlineChildren(node.children, ctx, depth + 1, key)}
       </Text>
     );
   }
   if (ITALIC_TAGS.has(tag)) {
     return (
-      <Text key={key} style={{ fontStyle: "italic", color: ctx.colors.primaryText }}>
+      <Text key={key} style={[{ fontStyle: "italic" }, linkTextStyle(ctx)]}>
         {renderInlineChildren(node.children, ctx, depth + 1, key)}
       </Text>
     );
@@ -162,7 +206,7 @@ function renderNode(
   }
   if (tag === "span") {
     return (
-      <Text key={key} style={{ color: ctx.colors.primaryText }}>
+      <Text key={key} style={linkTextStyle(ctx)}>
         {renderInlineChildren(node.children, ctx, depth + 1, key)}
       </Text>
     );
@@ -195,12 +239,34 @@ function renderNode(
     const onLayout = (e: LayoutChangeEvent) => {
       if (slug) ctx.registerHeading(slug, e.nativeEvent.layout.y);
     };
+    // Problem 3: `createMarkdownStyles` keys heading styles as `heading1`..`6`
+    // (and the library generates `_VIEW_SAFE_heading1`..), NOT `h1`..`h6`. Map
+    // the tag → the correct key so the View inherits GitHub's 2em=32px h1 etc.
+    const styleKey = HEADING_STYLE_KEY[tag] ?? tag;
     const headingStyle =
-      ctx.headingStyles?.[`_VIEW_SAFE_${tag}`] ?? ctx.headingStyles?.[tag];
+      ctx.headingStyles?.[`_VIEW_SAFE_${styleKey}`] ??
+      ctx.headingStyles?.[styleKey];
+    // Guaranteed font-size floor (keeps the size correct even with no
+    // headingStyles passed). Bold weight is left to the resolved style.
+    const fontSize = HEADING_FONT_SIZE[tag];
     const align = alignToStyle(parsePAlign(node.attrs));
     return (
-      <View key={key} style={[headingStyle as any, align.view]} onLayout={onLayout}>
-        <Text style={[{ color: ctx.colors.primaryText }, align.text]}>
+      <View
+        key={key}
+        testID={`markdown-html-${tag}`}
+        // Problem 1a: a centered heading needs the View to span the full
+        // content column (alignSelf:stretch) so `alignItems:center` actually
+        // centers its child instead of shrink-wrapping to the text width.
+        style={[
+          headingStyle as any,
+          align.view,
+          align.view.alignItems !== undefined
+            ? { alignSelf: "stretch", width: "100%" as const }
+            : null,
+        ]}
+        onLayout={onLayout}
+      >
+        <Text style={[{ color: ctx.colors.primaryText, fontSize }, align.text, {fontWeight: 600}]}>
           {renderInlineChildren(node.children, ctx, depth + 1, key)}
         </Text>
       </View>
@@ -283,11 +349,24 @@ function renderNode(
   // --- Block containers: p / div ---
   if (tag === "p" || tag === "div") {
     const align = alignToStyle(parsePAlign(node.attrs));
+    const centered = align.view.alignItems !== undefined;
     // If the block is inline-only (text/phrasing), render a single Text so the
     // content flows; otherwise a View holding mixed block/inline children.
     if (ctx.inline || isInlineOnly(node.children)) {
+      // Problem 1a: `textAlign` only visibly centers if the Text spans the full
+      // content column. A bare RN <Text> shrink-wraps its content, so on web the
+      // text would still hug the left even with `text-align:center`. Stretch it
+      // to 100% width when an align attr is present (block context only — inside
+      // an inline parent the alignment is inherited from the ancestor block).
+      const stretch =
+        !ctx.inline && align.text.textAlign !== undefined
+          ? { width: "100%" as const, alignSelf: "stretch" as const }
+          : null;
       return (
-        <Text key={key} style={[{ color: ctx.colors.primaryText }, align.text]}>
+        <Text
+          key={key}
+          style={[{ color: ctx.colors.primaryText }, stretch, align.text]}
+        >
           {renderInlineChildren(node.children, ctx, depth + 1, key)}
         </Text>
       );
@@ -321,13 +400,19 @@ function renderNode(
             )
           : children;
       return (
-        <View key={key} style={[styles.block, align.view, rowWrap]}>
+        <View
+          key={key}
+          style={[styles.block, centered ? styles.centeredBlock : null, align.view, rowWrap]}
+        >
           {wrapped}
         </View>
       );
     }
     return (
-      <View key={key} style={[styles.block, align.view, rowWrap]}>
+      <View
+        key={key}
+        style={[styles.block, centered ? styles.centeredBlock : null, align.view, rowWrap]}
+      >
         {renderBlockChildren(node.children, ctx, depth + 1, key)}
       </View>
     );
@@ -379,19 +464,42 @@ function renderAnchor(
     );
   }
 
+  // Problem 2: render the anchor like a markdown `[text](url)` link — accent
+  // color + underline — and propagate the link color to nested inline children
+  // (`<b>`/`<strong>`/`<span>`/text) via `linkColor` so bold children keep their
+  // weight but inherit the blue+underline instead of black `primaryText`.
+  const linkCtx: HtmlRendererProps = {
+    ...ctx,
+    inline: true,
+    linkColor: ctx.colors.accentBlue,
+  };
   return (
     <Text
       key={key}
       testID={`markdown-link-${slug}`}
       accessibilityRole="link"
-      style={{ color: ctx.colors.accentBlue }}
+      style={{
+        color: ctx.colors.accentBlue,
+        textDecorationLine: "underline",
+      }}
       onPress={() => {
         if (ctx.onLinkPress(href)) ctx.openExternal(href);
       }}
     >
-      {renderInlineChildren(node.children, ctx, depth + 1, key)}
+      {renderNodes(node.children, linkCtx, depth + 1, key)}
     </Text>
   );
+}
+
+/**
+ * Text style for an inline run (Problem 2): inside an `<a>` (ctx.linkColor set)
+ * use the link color + underline so HTML links — including bold children —
+ * render like markdown links; otherwise the normal theme text color.
+ */
+function linkTextStyle(ctx: HtmlRendererProps): TextStyle {
+  return ctx.linkColor
+    ? { color: ctx.linkColor, textDecorationLine: "underline" }
+    : { color: ctx.colors.primaryText };
 }
 
 /** Render children forced into inline (Text) context. */
@@ -470,6 +578,14 @@ const styles = StyleSheet.create({
   block: {
     marginVertical: 2,
     maxWidth: "100%",
+  },
+  // Problem 1a: a centered block (`<p/div align="center">`) must span the full
+  // content column so `alignItems:center` centers its child instead of the View
+  // shrink-wrapping to its content (which would leave the child hugging the
+  // left). `alignSelf:stretch` overrides any ancestor that shrink-wraps.
+  centeredBlock: {
+    width: "100%",
+    alignSelf: "stretch",
   },
   // Fix 2: wrapping row for align-center/right badge rows so child images flow
   // onto new lines instead of overflowing the viewport width.

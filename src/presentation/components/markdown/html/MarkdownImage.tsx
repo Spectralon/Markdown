@@ -127,17 +127,35 @@ export default function MarkdownImage({
   // don't fetch twice. While unresolved we use a provisional width; on fetch
   // failure we fall through to the WebView path (which is sized to 20px too).
   const resolvedUri = resolved.kind === "remote" ? resolved.uri : undefined;
+  // Problem 1b: an SVG with an EXPLICIT width OR height (e.g. the favicon
+  // `<img height="150">`) must NOT be treated as a dimensionless 20px badge —
+  // it should honor its explicit dimension on native. The old `!(width &&
+  // height)` test was true when only ONE dim was given (height but no width),
+  // so the favicon collapsed to the uniform 20px badge box. Use `!(width ||
+  // height)`: only a TRULY dimensionless SVG (no width AND no height) is a badge.
   const isDimensionlessSvgBadge =
     Platform.OS !== "web" &&
     !!resolvedUri &&
     isSvgUrl(resolvedUri) &&
-    !(width && height);
+    !(width || height);
+
+  // Problem 1b: a native SVG with EXACTLY ONE explicit dimension (the favicon
+  // `<img height="150">`, no width) must keep its true aspect ratio — render at
+  // height=150 and derive the width from the SVG's intrinsic ratio. We need the
+  // SVG XML to compute that ratio, so fetch it for this partial-dimension case
+  // too (not just badges). `svgFitsAspect` drives the derived-width path below.
+  const svgNeedsAspect =
+    Platform.OS !== "web" &&
+    !!resolvedUri &&
+    isSvgUrl(resolvedUri) &&
+    !(width && height) &&
+    !!(width || height);
 
   const [badgeXml, setBadgeXml] = useState<string | null>(null);
   const [badgeAspect, setBadgeAspect] = useState<number | undefined>(undefined);
 
   useEffect(() => {
-    if (!isDimensionlessSvgBadge || !resolvedUri) return;
+    if ((!isDimensionlessSvgBadge && !svgNeedsAspect) || !resolvedUri) return;
     let cancelled = false;
     // `fetchText` is react-native-svg's own URI fetcher (handles http(s)/file/
     // data: URIs) — reusing it keeps decoding behaviour identical to SvgUri.
@@ -154,7 +172,7 @@ export default function MarkdownImage({
     return () => {
       cancelled = true;
     };
-  }, [isDimensionlessSvgBadge, resolvedUri]);
+  }, [isDimensionlessSvgBadge, svgNeedsAspect, resolvedUri]);
 
   // Full-width raster fix: measure the remote raster's TRUE intrinsic pixel size
   // so a dimensionless banner renders at width:'100%' with its real aspectRatio
@@ -281,8 +299,28 @@ export default function MarkdownImage({
 
   // --- SVG path (Fix 4): SvgUri, with WebView fallback on SvgUri error. ---
   if (isSvgUrl(uri)) {
-    const w = width ?? DEFAULT_WIDTH;
-    const h = height ?? Math.round(w / DEFAULT_ASPECT);
+    // Problem 1b: honor a partial explicit dimension while preserving the SVG's
+    // true aspect ratio. With only `height` (favicon `<img height="150">`),
+    // derive width = height × ratio (and vice-versa) using the SVG's intrinsic
+    // ratio fetched into `badgeAspect`; fall back to DEFAULT_ASPECT until the
+    // XML resolves. When BOTH are given we honor them verbatim; when NEITHER we
+    // keep the legacy 200×150 default box (badges take the dedicated path).
+    const svgRatio = badgeAspect ?? DEFAULT_ASPECT;
+    let w: number;
+    let h: number;
+    if (width && height) {
+      w = width;
+      h = height;
+    } else if (height) {
+      h = height;
+      w = Math.round(height * svgRatio);
+    } else if (width) {
+      w = width;
+      h = Math.round(width / svgRatio);
+    } else {
+      w = DEFAULT_WIDTH;
+      h = Math.round(DEFAULT_WIDTH / DEFAULT_ASPECT);
+    }
     // Web (badge-row fix): `SvgUri` requires an EXPLICIT width/height, so SVG
     // badges (which carry no width/height attrs) were forced to a fixed
     // DEFAULT_WIDTH×DEFAULT_HEIGHT (200×150) box. A row of shields.io badges
