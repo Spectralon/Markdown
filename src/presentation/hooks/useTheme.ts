@@ -21,8 +21,8 @@
  * - `cycleTheme` wraps the store's async `cycle` in a fire-and-forget void
  *   function to match the legacy synchronous `() => void` signature.
  */
-import { useMemo } from "react";
-import { useColorScheme } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { Platform, useColorScheme } from "react-native";
 
 import {
   resolveColors,
@@ -41,14 +41,57 @@ export interface UseThemeResult {
   cycleTheme: () => void;
 }
 
+/**
+ * Resolve the OS color scheme.
+ *
+ * NATIVE: `useColorScheme()` (react-native, per project rule + v56) — unchanged.
+ * WEB: `useColorScheme()` returns `'light'` and never updates with the OS, so we
+ * read `window.matchMedia('(prefers-color-scheme: dark)')` and subscribe to its
+ * `change` event for live OS dark-mode detection. The native value is ignored on
+ * web; the web subscription is a no-op on native (guarded by `Platform.OS`).
+ */
+function useSystemScheme(): SystemScheme {
+  const nativeScheme = useColorScheme();
+
+  const getWebScheme = (): SystemScheme => {
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function"
+    ) {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    }
+    return "light";
+  };
+
+  const [webScheme, setWebScheme] = useState<SystemScheme>(getWebScheme);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") {
+      return;
+    }
+    const mql = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => setWebScheme(mql.matches ? "dark" : "light");
+    // Re-sync once on mount in case the initial state changed before subscribe.
+    onChange();
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
+  if (Platform.OS === "web") {
+    return webScheme;
+  }
+  return nativeScheme === "dark" ? "dark" : "light";
+}
+
 export function useTheme(): UseThemeResult {
   const mode = useThemeStore((s) => s.mode);
   const cycle = useThemeStore((s) => s.cycle);
-  const systemScheme = useColorScheme();
 
-  // Coerce to the same 2-value scheme the legacy ThemeContext used.
-  const effectiveSystemScheme: SystemScheme =
-    systemScheme === "dark" ? "dark" : "light";
+  // Coerce to the same 2-value scheme the legacy ThemeContext used (native:
+  // useColorScheme; web: matchMedia live detection).
+  const effectiveSystemScheme: SystemScheme = useSystemScheme();
 
   const effective = resolveEffectiveScheme(mode, effectiveSystemScheme);
   const isDark = effective === "dark";
