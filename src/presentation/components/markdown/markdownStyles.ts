@@ -187,6 +187,20 @@ export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
       rowGap: NATIVE_BADGE_ROW_GAP,
       marginBottom: 16,
     },
+    // Heading-with-inline-badges row override (e.g. `## Contributors [badge]…`).
+    // Spread AFTER the `headingN` style so it keeps the heading's font/color/
+    // margins but turns the container into a wrapping flex row. `alignItems:center`
+    // vertically centres the ~20px badges against the heading text cap height;
+    // `flexWrap:wrap` (web + native Yoga) pushes overflow badges onto new rows
+    // instead of off-screen. Badges are pinned to natural width via `_badgeItem`.
+    _headingBadgeRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      width: "100%",
+      columnGap: 4,
+      rowGap: NATIVE_BADGE_ROW_GAP,
+    },
     // Each badge element is wrapped in this so it keeps its intrinsic width and
     // never shrinks to an equal share of the row (the equal-share shrink is what
     // crammed all badges onto one overflowing ~25px-each line). `flexShrink:0`
@@ -196,7 +210,7 @@ export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
       flexGrow: 0,
       flexShrink: 0,
       flexBasis: "auto",
-      alignSelf: "flex-start",
+      alignSelf: "center",
       maxWidth: "100%",
       cursor: "pointer",
     },
@@ -216,6 +230,7 @@ export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
       maxWidth: "100%",
       flexGrow: 0,
       flexShrink: 0,
+      alignSelf: "center",
       flexBasis: "auto" as const,
     },
   });

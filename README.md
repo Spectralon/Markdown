@@ -1,8 +1,8 @@
+<img src="https://github.com/Spectralon/Markdown/blob/master/assets/icon.png" height="150">
+
 # Markdown - React Native Markdown Viewer
 
 A cross-platform mobile application built with Expo/React Native for viewing Markdown files on Android devices. The app supports opening local `.md` files via the system file picker or deep links (e.g., when tapping a Markdown file from another app). It features dark/light mode theming, syntax-highlighted code blocks, GitHub-style Mermaid diagram rendering, native raw/inline HTML rendering (sanitized GitHub-style HTML mapped to real RN components — not a generic WebView — including `<details>` collapsibles and inline `<svg>`), and persistent theme preferences.
-
-The codebase follows a layered, SOLID/GRASP-oriented architecture (domain / data / presentation / app) under `src/`. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full design, layer responsibilities, dependency rules, and the file-move history from the original flat structure.
 
 ## Table of Contents
 

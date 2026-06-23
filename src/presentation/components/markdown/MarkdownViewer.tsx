@@ -21,8 +21,11 @@
  */
 import React, { useCallback, useMemo, useRef } from "react";
 import {
+  Animated,
   LayoutChangeEvent,
   Linking,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   ScrollView,
   Text as RNText,
@@ -53,6 +56,14 @@ import MermaidDiagram from "./MermaidDiagram";
 import Collapsible from "./html/Collapsible";
 import HtmlRenderer, { type HtmlCounters } from "./html/HtmlRenderer";
 import MarkdownImage from "./html/MarkdownImage";
+import ScrollToTopButton, {
+  type ScrollToTopButtonHandle,
+} from "@/presentation/components/ScrollToTopButton";
+
+// Scroll offset (px) past which the floating "scroll to top" button appears.
+// Kept small so the affordance shows soon after the user leaves the top, but
+// large enough that it stays hidden at/near the top of the document.
+const SCROLL_TO_TOP_THRESHOLD = 200;
 
 // Custom fence (code block with language) renderer with prism syntax highlighting
 const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
@@ -192,9 +203,59 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
 
   // Outer scroll container ref + a registry mapping heading slug -> Y offset.
   // Headings record their measured Y via onLayout; in-document `#anchor` links
-  // look the slug up here and scroll the ScrollView to that offset.
+  // look the slug up here and scroll the ScrollView to that offset. The ref is
+  // an Animated.ScrollView; in this RN version its instance exposes `scrollTo`
+  // directly (same imperative API as a plain ScrollView), so anchor scrolling
+  // and scroll-to-top keep working unchanged.
   const scrollViewRef = useRef<ScrollView>(null);
   const headingPositionsRef = useRef<Record<string, number>>({});
+
+  // Floating "scroll to top" button handle. Visibility is driven IMPERATIVELY
+  // through this ref (button.setVisible) instead of MarkdownViewer state, so
+  // crossing the threshold does NOT re-render the (expensive) markdown AST tree.
+  const scrollButtonRef = useRef<ScrollToTopButtonHandle>(null);
+
+  // Native-driven animated scroll offset. `Animated.event` writes contentOffset.y
+  // straight into this value via the native driver (no JS-thread setState per
+  // frame). It is intentionally NOT consumed for rendering here — only the
+  // `listener` reads it to flip the button's visibility imperatively.
+  const scrollY = useRef(new Animated.Value(0)).current;
+
+  // Remembers which side of the threshold we were last on, so we only issue an
+  // imperative setVisible call when the boundary is actually crossed (not on
+  // every scroll frame). Lives in a ref → never triggers a re-render.
+  const wasPastThresholdRef = useRef(false);
+
+  // JS listener attached to the native Animated.event. It reads the live offset
+  // and toggles the isolated button component when (and only when) the 200px
+  // threshold is crossed. Crucially it calls NO setState on MarkdownViewer, so
+  // the markdown tree never re-renders on scroll.
+  const onScroll = useMemo(
+    () =>
+      Animated.event(
+        [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+        {
+          // Native driver for scroll events is unsupported on RN-web (it would
+          // warn and fall back), so only enable it on native. The button's own
+          // opacity/transform animation always uses the native driver — that IS
+          // supported on web — so visibility stays smooth on every platform.
+          useNativeDriver: Platform.OS !== "web",
+          listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+            const y = e.nativeEvent.contentOffset.y;
+            const past = y > SCROLL_TO_TOP_THRESHOLD;
+            if (past !== wasPastThresholdRef.current) {
+              wasPastThresholdRef.current = past;
+              scrollButtonRef.current?.setVisible(past);
+            }
+          },
+        },
+      ),
+    [scrollY],
+  );
+
+  const scrollToTop = useCallback(() => {
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
 
   // Per-document counter giving each mermaid fence a stable, deterministic
   // index for its testID. Reset at the top of every render pass so indices
@@ -315,6 +376,44 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         // headings (the plain `headingN` carries text-only props).
         const headingStyle =
           styles[`_VIEW_SAFE_heading${level}`] ?? styles[`heading${level}`];
+        // Inline-badge headings (e.g. `## Contributors [![…]](…) [![…]](…)`):
+        // the badges arrive as `blocklink`/`image` children alongside the text
+        // `textgroup`. The plain heading `<RNView>` has no flexDirection/flexWrap,
+        // so on RN-web it lays the badges out as a single non-wrapping row that
+        // overflows off-screen (and on native they cram onto one line). When any
+        // inline badge is present, render the heading as a wrapping flex row and
+        // pin each badge to its natural width via `_badgeItem` so the row wraps —
+        // the same mechanism the `paragraph` badge-row fix uses. Heading text
+        // groups stay as ordinary inline `<RNText>` siblings. The `MarkdownImage`
+        // elements (and their `markdown-html-image-<index>` testIDs) are only
+        // re-parented, never replaced.
+        const kids: any[] = node.children ?? [];
+        const isBadge = (c: any) =>
+          c?.type === "blocklink" || c?.type === "image";
+        const hasBadge = kids.some(isBadge);
+        if (hasBadge) {
+          const items = kids
+            .map((kid, i) => ({ kid, el: (children as any[])[i] }))
+            .filter(({ el }) => React.isValidElement(el))
+            .map(({ kid, el }, i) =>
+              isBadge(kid) ? (
+                <RNView key={`b-${i}`} style={styles._badgeItem}>
+                  {el}
+                </RNView>
+              ) : (
+                el
+              ),
+            );
+          return (
+            <RNView
+              key={node.key}
+              style={[headingStyle, styles._headingBadgeRow]}
+              onLayout={onLayout}
+            >
+              {items}
+            </RNView>
+          );
+        }
         return (
           <RNView key={node.key} style={headingStyle} onLayout={onLayout}>
             {children}
@@ -533,12 +632,22 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         Platform.OS === "web" && isSoleFullWidthImageHtml(rejoined);
       // Inline HTML run: thread the active theme color onto the wrapping Text so
       // HTML text isn't stuck on the library's default black (Fix 2).
+      //
+      // Body-font-size fix: an inline-HTML prose run (e.g. a paragraph whose text
+      // is interrupted by a `<br/>`, like the "Diagramming and documentation
+      // costs…" paragraph) is routed through HtmlRenderer's text-leaf branch,
+      // which only sets `color` (no fontSize). The stock `text` rule applies the
+      // `body` 16px to plain-markdown leaves, so this run rendered at the
+      // library's ~14px default instead of GitHub's 16px body size. Set the body
+      // fontSize on this wrapping Text so the nested HTML text leaves inherit 16px
+      // — matching plain markdown paragraphs. Cross-platform (no Platform guard).
+      // Reuses the markdown `body` fontSize (16) rather than a new magic number.
       return (
         <RNText
           key={node.key}
           style={[
             styles.textgroup as any,
-            { color: colors.primaryText },
+            { color: colors.primaryText, fontSize: styles.body?.fontSize },
             fullWidthImage ? { width: "100%" } : null,
           ]}
         >
@@ -632,21 +741,30 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   };
 
   return (
-    <ScrollView
-      ref={scrollViewRef}
-      testID="markdown-viewer"
-      style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{ paddingBottom: 32 }}
-    >
-      <Markdown
-        markdownit={md}
-        rules={customRenderRules}
-        style={markdownStyles}
-        mergeStyle={true}
-        onLinkPress={handleLinkPress}
+    // Wrap the ScrollView so the floating button can overlay the document at the
+    // bottom-right (absolute-positioned sibling), mirroring how ThemeToggle
+    // floats over the screen. The wrapper takes `flex: 1` so the ScrollView
+    // still fills the available space exactly as before.
+    <RNView style={{ flex: 1 }}>
+      <Animated.ScrollView
+        ref={scrollViewRef as React.Ref<any>}
+        testID="markdown-viewer"
+        style={{ flex: 1, backgroundColor: colors.background }}
+        contentContainerStyle={{ paddingBottom: 32 }}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
       >
-        {content}
-      </Markdown>
-    </ScrollView>
+        <Markdown
+          markdownit={md}
+          rules={customRenderRules}
+          style={markdownStyles}
+          mergeStyle={true}
+          onLinkPress={handleLinkPress}
+        >
+          {content}
+        </Markdown>
+      </Animated.ScrollView>
+      <ScrollToTopButton ref={scrollButtonRef} onPress={scrollToTop} />
+    </RNView>
   );
 }

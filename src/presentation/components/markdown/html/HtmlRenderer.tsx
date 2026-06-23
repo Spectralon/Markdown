@@ -119,6 +119,14 @@ const HEADING_FONT_SIZE: Record<string, number> = {
   h6: 13,
 };
 
+/**
+ * GitHub body font size (16px) — same value the markdown `paragraph`/`body`
+ * rules use in `markdownStyles.ts`. Applied to HTML `<p>`/`<div>` inline text so
+ * HTML paragraphs match markdown paragraphs (an HTML `<p>` Text would otherwise
+ * inherit the library's smaller/unspecified default). Cross-platform.
+ */
+const BODY_FONT_SIZE = 16;
+
 export default function HtmlRenderer(props: HtmlRendererProps) {
   return <>{renderNodes(props.nodes, props, 0, "root")}</>;
 }
@@ -365,7 +373,11 @@ function renderNode(
       return (
         <Text
           key={key}
-          style={[{ color: ctx.colors.primaryText }, stretch, align.text]}
+          style={[
+            { color: ctx.colors.primaryText, fontSize: BODY_FONT_SIZE },
+            stretch,
+            align.text,
+          ]}
         >
           {renderInlineChildren(node.children, ctx, depth + 1, key)}
         </Text>

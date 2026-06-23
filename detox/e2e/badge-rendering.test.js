@@ -50,6 +50,17 @@ const FILE_URL = `file://${REMOTE_FILE}`;
 const TMP_PUSH = "/data/local/tmp/badge-test.md";
 const LOCAL_FIXTURE = path.resolve(__dirname, "fixtures", "badge-row.md");
 
+// Heading-with-inline-badges fixture (the `## Contributors […]` path). Distinct
+// remote file so the two suites don't clobber each other's pushed doc.
+const HEADING_REMOTE_FILE = `/data/data/${PKG}/files/heading-badge-test.md`;
+const HEADING_FILE_URL = `file://${HEADING_REMOTE_FILE}`;
+const HEADING_TMP_PUSH = "/data/local/tmp/heading-badge-test.md";
+const HEADING_LOCAL_FIXTURE = path.resolve(
+  __dirname,
+  "fixtures",
+  "heading-badge-row.md",
+);
+
 // shields.io badges render ~20px tall. Allow a generous band: anything under
 // MAX_BADGE_HEIGHT is "uniform small badge"; the OLD bug produced ~150px boxes
 // which this comfortably excludes. UNIFORM_SPREAD_TOL bounds max-min height.
@@ -81,11 +92,31 @@ function adb(cmd) {
 // ("Needs 1 argument"). `run-as` forwards its trailing argv straight to exec, so
 // we pass the command + args as plain unquoted tokens instead. The app's private
 // `files/` dir already exists for an installed app, so no mkdir is needed.
-function pushFixtureToAppSandbox() {
-  adb(`push "${LOCAL_FIXTURE}" "${TMP_PUSH}"`);
+function pushFixtureToAppSandbox(localFixture, tmpPush, remoteFile) {
+  adb(`push "${localFixture}" "${tmpPush}"`);
   // run-as runs as the app uid (works because the debug build is debuggable).
   adb(`shell run-as ${PKG} mkdir -p /data/data/${PKG}/files`);
-  adb(`shell run-as ${PKG} cp ${TMP_PUSH} ${REMOTE_FILE}`);
+  adb(`shell run-as ${PKG} cp ${tmpPush} ${remoteFile}`);
+}
+
+// Pairwise rectangle-intersection check across all badge frames. The user-
+// reported symptom is badges "stacked on top of one another"; this asserts NO
+// two badge rectangles overlap (allowing a tiny tolerance for subpixel/columnGap
+// rounding). Returns the list of overlapping index pairs (empty == good).
+function findOverlappingPairs(frames, tol = 2) {
+  const overlaps = [];
+  for (let a = 0; a < frames.length; a++) {
+    for (let b = a + 1; b < frames.length; b++) {
+      const A = frames[a];
+      const B = frames[b];
+      const ix = Math.min(A.x + A.w, B.x + B.w) - Math.max(A.x, B.x);
+      const iy = Math.min(A.y + A.h, B.y + B.h) - Math.max(A.y, B.y);
+      if (ix > tol && iy > tol) {
+        overlaps.push([A.index, B.index]);
+      }
+    }
+  }
+  return overlaps;
 }
 
 // Frame of the scroll container (content column) so we can bound the badges'
@@ -116,7 +147,7 @@ async function readBadgeFrames() {
 
 describe("Badge Row Rendering (native)", () => {
   beforeAll(() => {
-    pushFixtureToAppSandbox();
+    pushFixtureToAppSandbox(LOCAL_FIXTURE, TMP_PUSH, REMOTE_FILE);
   });
 
   it("renders dimensionless SVG badges at a uniform ~20px height, wraps onto ≥2 rows, and does not overflow", async () => {
@@ -231,5 +262,141 @@ describe("Badge Row Rendering (native)", () => {
       rightEdges,
     );
     jestExpect(overflowing).toEqual([]);
+
+    // 5) NO OVERLAP: no two badge rectangles intersect (the reported symptom was
+    //    badges "stacked on top of one another").
+    const overlaps = findOverlappingPairs(frames);
+    // eslint-disable-next-line no-console
+    console.log(
+      "[badge-rendering] overlapping pairs:",
+      JSON.stringify(overlaps),
+    );
+    jestExpect(overlaps).toEqual([]);
+  });
+});
+
+// Heading-with-inline-badges (the `## Contributors […]` path). This is a
+// SEPARATE render path from the paragraph badge run above: the badges are inline
+// children of an H2 heading routed through `makeHeadingRule`. Before the fix the
+// heading `<View>` had no flexDirection/flexWrap, so on native the inline badges
+// crammed onto one line and overflowed off-screen (no wrap, overlapping). This
+// suite locks that path: it would PASS with the old paragraph-only fix in place
+// (closing the false-positive gap where the heading path was never exercised).
+describe("Heading Badge Row Rendering (native)", () => {
+  beforeAll(() => {
+    pushFixtureToAppSandbox(
+      HEADING_LOCAL_FIXTURE,
+      HEADING_TMP_PUSH,
+      HEADING_REMOTE_FILE,
+    );
+  });
+
+  it("renders inline-badge HEADING badges at uniform ~20px height, wraps onto ≥2 rows, no overflow, no overlap", async () => {
+    const launchAndWait = async () => {
+      await device.launchApp({ newInstance: true, url: HEADING_FILE_URL });
+      await waitFor(element(by.id("markdown-viewer")))
+        .toBeVisible()
+        .withTimeout(SCREEN_TIMEOUT);
+    };
+    try {
+      await launchAndWait();
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.log(
+        "[heading-badge-rendering] first launch raced, retrying:",
+        e.message,
+      );
+      await launchAndWait();
+    }
+
+    await waitFor(element(by.id("markdown-html-image-0")))
+      .toBeVisible()
+      .withTimeout(SCREEN_TIMEOUT);
+
+    const viewerFrame = await readViewerFrame();
+    const frames = await readBadgeFrames();
+    // eslint-disable-next-line no-console
+    console.log(
+      "[heading-badge-rendering] viewer:",
+      JSON.stringify(viewerFrame),
+      "frames:",
+      JSON.stringify(frames, null, 2),
+    );
+
+    // 1) A meaningful number of heading badges resolved.
+    jestExpect(frames.length).toBeGreaterThanOrEqual(4);
+
+    // 2) Uniform, small height (NOT the old ~150px intrinsic-SVG box).
+    const heights = frames.map((f) => f.h);
+    const maxH = Math.max(...heights);
+    const minH = Math.min(...heights);
+    // eslint-disable-next-line no-console
+    console.log("[heading-badge-rendering] heights:", heights, { minH, maxH });
+    jestExpect(maxH).toBeLessThanOrEqual(MAX_BADGE_HEIGHT);
+    jestExpect(maxH - minH).toBeLessThanOrEqual(UNIFORM_SPREAD_TOL);
+
+    // Cluster into y row bands.
+    const byY = [...frames].sort((a, b) => a.y - b.y);
+    const bands = [];
+    for (const f of byY) {
+      const last = bands[bands.length - 1];
+      if (last && Math.abs(f.y - last.y) <= ROW_BAND) last.items.push(f);
+      else bands.push({ y: f.y, items: [f] });
+    }
+    bands.forEach((b) => b.items.sort((a, c) => a.x - c.x));
+    // eslint-disable-next-line no-console
+    console.log(
+      "[heading-badge-rendering] row bands:",
+      JSON.stringify(bands.map((b) => ({ y: b.y, count: b.items.length }))),
+    );
+
+    // 3) REAL WRAPPING: ≥2 distinct y bands. The old single-overflowing-row
+    //    heading bug produces ONE band → fails here.
+    jestExpect(bands.length).toBeGreaterThanOrEqual(2);
+
+    // 3a) Tight vertical pitch (no ~150px boxes).
+    const bandYs = bands.map((b) => b.y);
+    const rowPitches = bandYs.slice(1).map((y, i) => y - bandYs[i]);
+    // eslint-disable-next-line no-console
+    console.log("[heading-badge-rendering] row pitches:", rowPitches);
+    const MAX_ROW_PITCH = 40;
+    rowPitches.forEach((pitch) =>
+      jestExpect(pitch).toBeLessThanOrEqual(MAX_ROW_PITCH),
+    );
+
+    // 3b) Side-by-side within a row (not a 1-per-row vertical stack).
+    const widestBand = bands.reduce((a, b) =>
+      b.items.length > a.items.length ? b : a,
+    );
+    jestExpect(widestBand.items.length).toBeGreaterThanOrEqual(2);
+    const xs = widestBand.items.map((f) => f.x);
+    const strictlyIncreasing = xs.every((x, i) => i === 0 || x > xs[i - 1]);
+    // eslint-disable-next-line no-console
+    console.log("[heading-badge-rendering] widest-band xs:", xs);
+    jestExpect(strictlyIncreasing).toBe(true);
+
+    // 4) NO OVERFLOW past the content column.
+    const contentRight =
+      viewerFrame.x + viewerFrame.width - CONTENT_PADDING + OVERFLOW_TOL;
+    const overflowing = frames
+      .map((f) => ({ index: f.index, right: f.x + f.w }))
+      .filter((r) => r.right > contentRight);
+    // eslint-disable-next-line no-console
+    console.log(
+      "[heading-badge-rendering] contentRight:",
+      contentRight,
+      "overflowing:",
+      JSON.stringify(overflowing),
+    );
+    jestExpect(overflowing).toEqual([]);
+
+    // 5) NO OVERLAP: no two heading badges intersect.
+    const overlaps = findOverlappingPairs(frames);
+    // eslint-disable-next-line no-console
+    console.log(
+      "[heading-badge-rendering] overlapping pairs:",
+      JSON.stringify(overlaps),
+    );
+    jestExpect(overlaps).toEqual([]);
   });
 });
