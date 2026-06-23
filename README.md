@@ -73,9 +73,9 @@ flowchart TD
 | Presentation | `src/presentation` | Screens, render-only components, hooks, and the consolidated Zustand state                               | Domain (types), App (container)     |
 | App          | `src/app`          | Thin `App.tsx` composition root + `container.ts` DI wiring                                               | All layers                          |
 
-Key principles applied: **SRP** (each store/component/use-case has one reason to change), **DIP** (presentation depends on use-cases, which depend on repository interfaces, not concrete native code), **DRY** (single source of truth for theme state, and one definition each of `slugify`/`extractText`/color palettes), and **Information Expert** (the domain owns the theme cycle order and heading-slug rules). Full rationale, the SOLID/GRASP violation log it resolved, and the original→new file-move map live in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+Key principles applied: **SRP** (each store/component/use-case has one reason to change), **DIP** (presentation depends on use-cases, which depend on repository interfaces, not concrete native code), **DRY** (single source of truth for theme state, and one definition each of `slugify`/`extractText`/color palettes), and **Information Expert** (the domain owns the theme cycle order and heading-slug rules).
 
-Imports use the `@/*` path alias (mapped to `src/*` in [`tsconfig.json`](tsconfig.json)). Metro resolves this automatically via `babel-preset-expo` — see the warning in [`ARCHITECTURE.md`](ARCHITECTURE.md) §9 before adding a custom `babel.config.js`.
+Imports use the `@/*` path alias (mapped to `src/*` in [`tsconfig.json`](tsconfig.json)). Metro resolves this automatically via `babel-preset-expo`.
 
 ## Project Structure
 
@@ -88,7 +88,6 @@ Markdown/
 ├── tsconfig.json                    # TypeScript configuration (@/* -> src/* path alias)
 ├── jest.config.js                   # Jest config for Detox E2E tests
 ├── jest.unit.config.js              # Jest config for unit tests (@swc/jest, src/**)
-├── ARCHITECTURE.md                  # Layered architecture design & decisions
 │
 ├── assets/                          # Static assets (icons, images)
 │   ├── icon.png
@@ -178,7 +177,7 @@ Rendering is fully **offline and deterministic**. [`react-native-webview`](https
 npm run inline:mermaid
 ```
 
-> **Tradeoff**: the inlined source adds ~3.27 MB to the JS bundle (the Android Hermes bundle is ~8.8 MB). In tests the generated file is swapped for the lightweight [`test-support/mermaidSourceStub.ts`](test-support/mermaidSourceStub.ts). Only mermaid's prebuilt `dist` bundle is consumed/inlined — `mermaid` is never imported into the React Native module graph. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §10 "Mermaid Diagram Rendering" for the full rationale.
+> **Tradeoff**: the inlined source adds ~3.27 MB to the JS bundle (the Android Hermes bundle is ~8.8 MB). In tests the generated file is swapped for the lightweight [`test-support/mermaidSourceStub.ts`](test-support/mermaidSourceStub.ts). Only mermaid's prebuilt `dist` bundle is consumed/inlined — `mermaid` is never imported into the React Native module graph.
 
 ## HTML Rendering
 
@@ -202,13 +201,13 @@ Raw and inline HTML inside Markdown is rendered **natively** — parsed, sanitiz
 
 **Images & badges** are rendered by a single shared component, [`MarkdownImage.tsx`](src/presentation/components/markdown/html/MarkdownImage.tsx), used by **both** the HTML `<img>` path and a Markdown `image`-rule override in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) (so the two never drift; they share one `markdown-html-image-<index>` counter). SVG URLs — detected by the pure helper [`isSvgUrl.ts`](src/domain/services/html/isSvgUrl.ts) — render through `react-native-svg`'s `SvgUri` with a WebView fallback; raster images run a `loading → loaded → error` state machine with a default width + `aspectRatio` (never 0×0), a spinner while loading, and a **visible error placeholder** instead of an endless spinner (this fixes shields.io badges and broken URLs). GitHub `…/blob/…` URLs are rewritten to `raw.githubusercontent.com` by the pure helper [`githubRawUrl.ts`](src/domain/services/html/githubRawUrl.ts), and nested badges (`[![alt](img)](link)` / `<a><img></a>`) wrap the image in a `Pressable` that opens the link.
 
-The pure parse/sanitize/attr/href/svg/`isSvgUrl`/`githubRawUrl` helpers live (and are unit-tested) under [`src/domain/services/html/`](src/domain/services/html); the presentation components live under [`src/presentation/components/markdown/html/`](src/presentation/components/markdown/html). See [`ARCHITECTURE.md`](ARCHITECTURE.md) §11 "Raw/Inline HTML Rendering" (incl. §11.13 image subsystem) for the full rationale.
+The pure parse/sanitize/attr/href/svg/`isSvgUrl`/`githubRawUrl` helpers live (and are unit-tested) under [`src/domain/services/html/`](src/domain/services/html); the presentation components live under [`src/presentation/components/markdown/html/`](src/presentation/components/markdown/html).
 
 ## Emoji Shortcodes
 
 GitHub-style `:emoji:` shortcodes are replaced with their Unicode emoji in rendered text — e.g. `:trophy:` → 🏆, `:rocket:` → 🚀, `:white_check_mark:` → ✅, `:warning:` → ⚠️. The pure helper [`replaceEmojiShortcodes`](src/domain/services/emoji.ts) (backed by an `EMOJI_SHORTCODES` map, regex `/:([a-z0-9_+-]+):/gi`) leaves **unknown** codes intact, and is unit-tested in [`emoji.test.ts`](src/domain/services/emoji.test.ts).
 
-It is wired into [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) as a markdown-it **core ruler** that only mutates `text` tokens, so fenced/inline code and URLs are guaranteed untouched (the HTML path threads an `inCode` flag for the same guarantee). See [`ARCHITECTURE.md`](ARCHITECTURE.md) §12 "Emoji Shortcodes".
+It is wired into [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) as a markdown-it **core ruler** that only mutates `text` tokens, so fenced/inline code and URLs are guaranteed untouched (the HTML path threads an `inCode` flag for the same guarantee).
 
 ## Dependencies
 
