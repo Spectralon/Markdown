@@ -81,11 +81,28 @@ export function useFileIntents({
     };
   }, [setContent, finishInitializing]);
 
-  // Hot start: app already running, user opens another .md file. The native
-  // side pushes an event on every onNewIntent (singleTask launchMode), so we
-  // react immediately instead of polling.
+  // Hot start: app already running, user opens another .md file. Two possible
+  // warm channels are wired (whichever the build provides):
+  //   - native `onNewMarkdownIntent` (when a native IntentModule is registered);
+  //   - `expo-linking` `url` events, which fire on every Android singleTask
+  //     `onNewIntent` VIEW intent — the channel that actually delivers the warm
+  //     intent in the default prebuild (no custom native module).
+  // Both feed ONE handler. A short same-uri dedupe window prevents a double
+  // load if both channels ever deliver the same intent.
   useEffect(() => {
+    let lastHandledAt = 0;
+    let lastHandledUri: string | null = null;
+
     const handleNewIntent = async (req: OpenFileRequest) => {
+      // De-dupe only near-simultaneous duplicates of the SAME uri (both channels
+      // firing for one intent). Re-opening the same file later still reloads.
+      const now = Date.now();
+      if (req.uri === lastHandledUri && now - lastHandledAt < 1000) {
+        return;
+      }
+      lastHandledAt = now;
+      lastHandledUri = req.uri;
+
       // Always reload on a hot-start intent, even if the URI matches the
       // currently shown file: the user explicitly tapped a file to open it.
       lastProcessedUrlRef.current = req.uri;
@@ -98,12 +115,16 @@ export function useFileIntents({
       await openFile(req);
     };
 
-    const unsubscribe = container.subscribeIntents((req) => {
+    const onReq = (req: OpenFileRequest) => {
       void handleNewIntent(req);
-    });
+    };
+
+    const unsubscribeNative = container.subscribeIntents(onReq);
+    const unsubscribeUrl = container.subscribeUrlIntents(onReq);
 
     return () => {
-      unsubscribe();
+      unsubscribeNative();
+      unsubscribeUrl();
     };
   }, [openFile, beginLoading, lastProcessedUrlRef]);
 }

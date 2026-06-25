@@ -31,6 +31,13 @@ export interface MarkdownRepository {
   subscribeToNewIntents(listener: (req: OpenFileRequest) => void): () => void;
 
   /**
+   * Hot start (no native module): subscribe to `expo-linking` `url` events.
+   * On Android (singleTask) these fire on every foreground VIEW intent
+   * (`onNewIntent`). Returns an unsubscribe function.
+   */
+  subscribeToUrlIntents(listener: (req: OpenFileRequest) => void): () => void;
+
+  /**
    * Open the system document picker. Resolves to the chosen file request, or
    * null when the user cancels.
    */

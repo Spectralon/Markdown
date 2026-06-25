@@ -60,6 +60,13 @@ const subscribeIntents =
     ? (_listener: (req: import("@/domain").OpenFileRequest) => void) => () => {}
     : markdownRepo.subscribeToNewIntents.bind(markdownRepo);
 
+// Hot-start via `expo-linking` `url` events. This is the channel that actually
+// fires on native (Android singleTask `onNewIntent`) when no native
+// `IntentModule` is registered — the real warm-start path. Supported on web by
+// expo-linking too, but the repo impl filters to markdown urls there.
+const subscribeUrlIntents =
+  markdownRepo.subscribeToUrlIntents.bind(markdownRepo);
+
 const themeRepo: ThemeRepository = new AsyncStorageThemeRepository();
 
 // --- Wired use-cases (the public surface the presentation layer consumes) ---
@@ -71,6 +78,7 @@ export const container = {
   // Repo methods that are pure indirection (subscribe / pick) are exposed
   // bound so callers don't need the repo instance.
   subscribeIntents,
+  subscribeUrlIntents,
   pickFile: markdownRepo.pickFile.bind(markdownRepo),
   // Theme
   loadTheme: new LoadThemeUseCase(themeRepo),

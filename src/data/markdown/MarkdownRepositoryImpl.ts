@@ -164,6 +164,30 @@ export class MarkdownRepositoryImpl implements MarkdownRepository {
     });
   }
 
+  /**
+   * Hot start via `expo-linking` `url` events — the warm channel used when no
+   * native `IntentModule` is registered (the common prebuild case). On Android
+   * (singleTask) this fires for every foreground VIEW intent (`onNewIntent`).
+   *
+   * Adapts the raw url into an `OpenFileRequest` using the SAME name-derivation
+   * as the native path (`url.split('/').pop()`), with no preReadContent so the
+   * existing `read` fallback chain loads the file. On web we ignore non-markdown
+   * urls (the app's own page url), mirroring `getInitialIntentUrl`.
+   */
+  subscribeToUrlIntents(listener: (req: OpenFileRequest) => void): () => void {
+    return this.linking.subscribeToUrl((url: string) => {
+      if (!url) return;
+
+      // WEB: ignore the app's own page url; only react to real markdown links.
+      if (Platform.OS === "web" && !isWebMarkdownDeepLink(url)) return;
+
+      const fileName = url.split("/").pop() || null;
+      console.log("[DeepLink] Hot start url:", url, "as", fileName);
+
+      listener({ uri: url, name: fileName, preReadContent: null });
+    });
+  }
+
   /** File picker. Delegates to expo-document-picker; null when cancelled. */
   pickFile(): Promise<OpenFileRequest | null> {
     return this.picker.pick();

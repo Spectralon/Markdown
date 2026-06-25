@@ -25,6 +25,9 @@ function makeRepo(
     subscribeToNewIntents: jest.fn<MarkdownRepository["subscribeToNewIntents"]>(
       () => () => {},
     ),
+    subscribeToUrlIntents: jest.fn<MarkdownRepository["subscribeToUrlIntents"]>(
+      () => () => {},
+    ),
     pickFile: jest.fn<MarkdownRepository["pickFile"]>(async () => null),
     ...overrides,
   };
