@@ -5,10 +5,12 @@ module.exports = {
     android: {
       name: "android-emulator",
       type: "android.apk",
-      binaryPath: "android/app/build/outputs/apk/debug/app-debug.apk",
+      binaryPath:
+        "android/app/build/outputs/apk/standard/debug/app-standard-debug.apk",
       testBinaryPath:
-        "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
-      build: "cd android && .\\gradlew.bat assembleDebug -x lint && cd ..",
+        "android/app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk",
+      build:
+        "cd android && .\\gradlew.bat assembleStandardDebug assembleStandardDebugAndroidTest -x lint && cd ..",
       launchArgs: {
         packagerPort: 8081,
         // Android emulator uses 10.0.2.2 to reach host loopback

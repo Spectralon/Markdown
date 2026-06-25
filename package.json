@@ -1,10 +1,11 @@
 {
   "name": "markdown",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "index.ts",
   "dependencies": {
     "@react-native-async-storage/async-storage": "^3.1.1",
     "expo": "~56.0.9",
+    "expo-constants": "~56.0.18",
     "expo-document-picker": "^56.0.4",
     "expo-file-system": "^56.0.8",
     "expo-linking": "^56.0.14",
@@ -44,6 +45,9 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "inline:mermaid": "node scripts/inline-mermaid.mjs",
+    "prebuild:android": "expo prebuild -p android",
+    "build:android": "cd android && .\\gradlew.bat assembleStandardRelease && cd ..",
+    "build:legal": "set EXPO_PUBLIC_SHOW_LEGAL=1&& cd android && .\\gradlew.bat assembleLegalRelease && cd ..",
     "test:unit": "jest -c jest.unit.config.js",
     "test:unit:watch": "jest -c jest.unit.config.js --watch",
     "test:web": "playwright test",

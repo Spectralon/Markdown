@@ -330,12 +330,14 @@ npm run web
 
 ### Building for Debug/Release
 
+> **Product flavors**: This project declares a `distribution` flavor dimension with two flavors — `standard` (default) and `legal` — injected by the [`withLegalFlavor.ts`](plugins/withLegalFlavor.ts) config plugin. This **renames every Gradle variant task**: there is no plain `assembleDebug`/`assembleRelease` anymore — use `assembleStandard*` (normal app) or `assembleLegal*` (privacy-policy build). Output APKs gain a flavor segment in their path: `apk/<flavor>/<buildType>/`.
+
 #### Debug Build (Android)
 
 ```bash
 cd android
-.\gradlew.bat assembleDebug -x lint
-# APK will be in android/app/build/outputs/apk/debug/
+.\gradlew.bat assembleStandardDebug -x lint
+# APK will be in android/app/build/outputs/apk/standard/debug/
 ```
 
 > **Windows**: Use `.\gradlew.bat` instead of `./gradlew`. The `-x lint` flag skips linting to speed up builds.
@@ -344,9 +346,26 @@ cd android
 
 ```bash
 cd android
-.\gradlew.bat assembleRelease
-# APK will be in android/app/build/outputs/apk/release/
+.\gradlew.bat assembleStandardRelease
+# APK will be in android/app/build/outputs/apk/standard/release/
+
+# Or via npm (returns to repo root afterwards):
+npm run build:android
 ```
+
+#### Legal Build (Android) — first-launch privacy-policy popup
+
+A separate `legal` flavor builds the app with a **non-dismissible privacy-policy popup shown on first launch**. The popup links to the URL set in [`app.json`](app.json) → `expo.extra.privacyPolicyUrl` and persists acceptance via `AsyncStorage` (key `@legal/privacyPolicyAccepted/v1`) so it appears only once.
+
+The popup is gated entirely in JS by the `EXPO_PUBLIC_SHOW_LEGAL` env var, which Metro inlines into the bundle at build time — **no native module**. The `build:legal` npm script sets it and runs the flavored Gradle task:
+
+```bash
+# Sets EXPO_PUBLIC_SHOW_LEGAL=1 and runs assembleLegalRelease
+npm run build:legal
+# APK will be in android/app/build/outputs/apk/legal/release/app-legal-release.apk
+```
+
+To change the link, edit `expo.extra.privacyPolicyUrl` in [`app.json`](app.json) and re-run the build (no code change needed). The `standard` flavor never sets `EXPO_PUBLIC_SHOW_LEGAL`, so the popup is always OFF there.
 
 ### Environment Variables
 
@@ -354,7 +373,7 @@ For Android development on Windows, set environment variables using cmd.exe synt
 
 ```cmd
 :: Windows (cmd) - single command
-set JAVA_HOME=C:\Program Files\Java\jdk-17&& set ANDROID_SDK_ROOT=C:\Users\<YourUser>\AppData\Local\Android\Sdk&& set ANDROID_HOME=C:\Users\<YourUser>\AppData\Local\Android\Sdk&& gradlew assembleDebug
+set JAVA_HOME=C:\Program Files\Java\jdk-17&& set ANDROID_SDK_ROOT=C:\Users\<YourUser>\AppData\Local\Android\Sdk&& set ANDROID_HOME=C:\Users\<YourUser>\AppData\Local\Android\Sdk&& gradlew assembleStandardDebug
 
 :: For persistent settings, add to System Environment Variables:
 :: JAVA_HOME = C:\Program Files\Java\jdk-17
@@ -675,7 +694,7 @@ The app currently uses conditional rendering in [`src/app/App.tsx`](src/app/App.
    ```bash
    cd android
    .\gradlew.bat clean
-   .\gradlew.bat assembleDebug
+   .\gradlew.bat assembleStandardDebug
    ```
 
 > **Note**: The project uses a custom package name (`ru.specter.markdown`) with native modules for handling file intents (`IntentModule.kt`, `IntentPackage.kt`). These handle deep link processing and are registered via the standard React Native NativeModule interface. For Detox testing, a custom [`DetoxInstrumentationRunner`](android/app/src/androidTest/java/ru/specter/markdown/DetoxInstrumentationRunner.java) sets system properties before app startup to prevent SoLoader crashes on x86_64 emulators.

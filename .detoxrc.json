@@ -3,8 +3,8 @@
   "apps": {
     "android.apk": {
       "type": "android.apk",
-      "binaryPath": "android/app/build/outputs/apk/debug/app-debug.apk",
-      "build": "cd android && .\\gradlew.bat assembleDebug assembleDebugAndroidTest -x lint -x test && cd .."
+      "binaryPath": "android/app/build/outputs/apk/standard/debug/app-standard-debug.apk",
+      "build": "cd android && .\\gradlew.bat assembleStandardDebug assembleStandardDebugAndroidTest -x lint -x test && cd .."
     }
   },
   "configurations": {

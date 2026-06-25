@@ -34,6 +34,8 @@ import ViewerScreen from "@/presentation/screens/ViewerScreen";
 import ErrorScreen from "@/presentation/screens/ErrorScreen";
 import PickerScreen from "@/presentation/screens/PickerScreen";
 import LoadingScreen from "@/presentation/components/LoadingScreen";
+import PrivacyPolicyDialog from "@/presentation/legal/PrivacyPolicyDialog";
+import { useLegalAcceptance } from "@/presentation/legal/useLegalAcceptance";
 
 function AppRouter() {
   const content = useMarkdownStore((s) => s.content);
@@ -75,9 +77,11 @@ function AppRouter() {
 }
 
 export default function App() {
+  const { visible, accept } = useLegalAcceptance();
   return (
     <SafeAreaProvider>
       <AppRouter />
+      <PrivacyPolicyDialog visible={visible} onAccept={accept} />
     </SafeAreaProvider>
   );
 }

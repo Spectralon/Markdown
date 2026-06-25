@@ -2,7 +2,7 @@
   "expo": {
     "name": "Markdown Reader",
     "slug": "Markdown",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -26,7 +26,11 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "./plugins/withMarkdownIntent.ts"
-    ]
+      "./plugins/withMarkdownIntent.ts",
+      "./plugins/withLegalFlavor.ts"
+    ],
+    "extra": {
+      "privacyPolicyUrl": "https://doc-hosting.flycricket.io/markdown-privacy-policy/7784a4f2-5cfc-4d71-b216-1b4b7ee93219/privacy"
+    }
   }
 }
