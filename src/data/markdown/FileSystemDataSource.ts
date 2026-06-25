@@ -1,41 +1,43 @@
 /**
  * FileSystemDataSource — `expo-file-system/legacy` copy+read fallback.
  *
- * This is the LAST-RESORT branch of the legacy `loadFile` fallback chain in
- * `store/markdownStore.ts` (lines 92-96). It is reproduced byte-for-byte in
- * behavior, including the slightly unusual access pattern of the legacy module:
+ * This is the LAST-RESORT branch of the `loadFile` fallback chain orchestrated
+ * by `MarkdownRepositoryImpl.read` (step 4). It copies `uri` into the cache
+ * directory then reads it back as a string:
  *
  *   const FileSystem = require('expo-file-system/legacy');
  *   const cacheUri = `${FileSystem.cacheDirectory}${name || 'temp-markdown.md'}`;
- *   await FileSystem.FileSystem.copyAsync({ from: uri, to: cacheUri });
- *   const content = await FileSystem.FileSystem.readAsStringAsync(cacheUri);
+ *   await FileSystem.copyAsync({ from: uri, to: cacheUri });
+ *   const content = await FileSystem.readAsStringAsync(cacheUri);
  *
- * Note: `cacheDirectory` is read off the top-level legacy export while
- * `copyAsync`/`readAsStringAsync` are read off the nested `.FileSystem` member.
- * We must NOT "fix" this — the current app relies on whatever this resolves to,
- * and Detox file-open parity depends on identical runtime behavior.
+ * NOTE on the API shape: in SDK 56 the `expo-file-system/legacy` entry point
+ * re-exports `cacheDirectory`, `copyAsync` and `readAsStringAsync` as TOP-LEVEL
+ * named exports (see node_modules/expo-file-system/src/legacy/FileSystem.ts).
+ * There is NO nested `.FileSystem` member — a previous version of this file
+ * read `FileSystem.FileSystem.copyAsync`, which is `undefined` and threw
+ * "Cannot read property 'copyAsync' of undefined" at runtime whenever this
+ * fallback branch was actually reached (release builds, where the native
+ * IntentModule fast-path does not satisfy the read first).
  *
  * `expo-file-system/legacy` is the v56 backwards-compatible API surface
  * (https://docs.expo.dev/versions/v56.0.0/sdk/filesystem-legacy/). Confined to
  * the data layer.
  *
- * Uses `require` (not `import`) intentionally: the legacy store loaded the
- * legacy FS module lazily via `require` inside `loadFile`, so the module is only
- * resolved when the fallback path is actually hit. Preserved here.
+ * Uses `require` (not `import`) intentionally: the module is resolved lazily so
+ * it is only loaded when the fallback path is actually hit (and never on web,
+ * where it resolves to `{}`).
  */
 
 import { Platform } from "react-native";
 
 /**
- * Loosely-typed shape of the legacy module as the legacy code accesses it.
- * Kept intentionally permissive to mirror the untyped `require(...)` usage.
+ * Loosely-typed shape of the legacy module's TOP-LEVEL exports, as the v56
+ * `expo-file-system/legacy` entry point actually exposes them.
  */
 interface LegacyFileSystemModule {
   cacheDirectory?: string | null;
-  FileSystem: {
-    copyAsync: (options: { from: string; to: string }) => Promise<void>;
-    readAsStringAsync: (uri: string) => Promise<string>;
-  };
+  copyAsync: (options: { from: string; to: string }) => Promise<void>;
+  readAsStringAsync: (uri: string) => Promise<string>;
 }
 
 /** True for remote URIs we can read with `fetch()` on web. */
@@ -50,7 +52,7 @@ export class FileSystemDataSource {
    * name, defaulting to `temp-markdown.md` when absent.
    *
    * WEB: `expo-file-system/legacy` resolves to `{}` on web, so the native
-   * `FileSystem.FileSystem.copyAsync(...)` access throws
+   * `FileSystem.copyAsync(...)` access throws
    * `Cannot read properties of undefined (reading 'copyAsync')`. We therefore
    * branch on `Platform.OS === 'web'`:
    *   - `http(s)://`  -> read the remote markdown via `fetch()` (returns text);
@@ -75,8 +77,8 @@ export class FileSystemDataSource {
     const FileSystem =
       require("expo-file-system/legacy") as LegacyFileSystemModule;
     const cacheUri = `${FileSystem.cacheDirectory}${name || "temp-markdown.md"}`;
-    await FileSystem.FileSystem.copyAsync({ from: uri, to: cacheUri });
-    const content = await FileSystem.FileSystem.readAsStringAsync(cacheUri);
+    await FileSystem.copyAsync({ from: uri, to: cacheUri });
+    const content = await FileSystem.readAsStringAsync(cacheUri);
     return content;
   }
 
