@@ -26,6 +26,25 @@ export {
 } from "./services/mermaid";
 export type { MermaidTheme, BuildMermaidHtmlOptions } from "./services/mermaid";
 export {
+  renderLatexSvg,
+  extractSvgFromContainer,
+  parseSvgViewBox,
+  computeFormulaSize,
+  splitBlockMath,
+  createMathBlockRule,
+  createMathInlineRule,
+  INLINE_HEIGHT_FACTOR,
+  DISPLAY_HEIGHT_FACTOR,
+} from "./services/latex";
+export type {
+  LatexRenderResult,
+  LatexRenderSuccess,
+  LatexRenderFailure,
+  SvgViewBox,
+  FormulaSize,
+  BlockMathSegment,
+} from "./services/latex";
+export {
   resolveEffectiveScheme,
   resolveColors,
 } from "./services/themeResolution";

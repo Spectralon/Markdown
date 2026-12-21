@@ -233,4 +233,44 @@ export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
       alignSelf: "center",
       flexBasis: "auto" as const,
     },
+    // ── LaTeX inline math rows ─────────────────────────────────────────────
+    // Paragraphs / headings / list items that have a `math_inline` token as a
+    // DIRECT child (the math rules set `block = true`, so the token escapes
+    // the library's `textgroup` <Text> grouping) are rendered by
+    // MarkdownViewer into a wrapping flex row of this shape, so a formula
+    // flows inline with the surrounding `textgroup` <Text> runs instead of
+    // stacking onto its own line. `alignItems: center` balances the formula
+    // against the 24px text line (the SVG's own `vertical-align` baseline hint
+    // is stripped by the domain post-processing — RN has no baseline flex
+    // alignment). marginBottom mirrors the paragraph bottom margin so
+    // math paragraphs keep the same vertical rhythm as plain ones.
+    _mathRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      width: "100%",
+      columnGap: 4,
+      rowGap: 2,
+      marginBottom: 16,
+    },
+    // List-item content row (same as _mathRow but WITHOUT the paragraph
+    // bottom margin — list-item spacing is owned by the list styles).
+    _mathRowContent: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      columnGap: 4,
+      rowGap: 2,
+    },
+    // Pins a rendered formula element to its natural width inside a math row
+    // (same rationale as `_badgeItem`: without flexShrink:0 the formula View
+    // can be shrunk to an equal share of the row). No `cursor` — formulas are
+    // not pressable.
+    _mathItem: {
+      flexGrow: 0,
+      flexShrink: 0,
+      flexBasis: "auto",
+      alignSelf: "center",
+      maxWidth: "100%",
+    },
   });

@@ -40,6 +40,10 @@ yarn-error.*
 /ios
 /android
 
+# agent build scaffolding (workspace-local SDK/Gradle copies, maven cache)
+.tmp/
+.tmp-*
+
 # Detox E2E test artifacts (screenshots, logcat, traces from test runs)
 artifacts/
 

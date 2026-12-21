@@ -2,7 +2,7 @@
 
 <h1 align="center">Markdown Reader - React Native Markdown Viewer</h1>
 
-A cross-platform mobile application built with Expo/React Native for viewing Markdown files on Android devices. The app supports opening local `.md` files via the system file picker or deep links (e.g., when tapping a Markdown file from another app). It features dark/light mode theming, syntax-highlighted code blocks, GitHub-style Mermaid diagram rendering, native raw/inline HTML rendering (sanitized GitHub-style HTML mapped to real RN components — not a generic WebView — including `<details>` collapsibles and inline `<svg>`), and persistent theme preferences.
+A cross-platform mobile application built with Expo/React Native for viewing Markdown files on Android devices. The app supports opening local `.md` files via the system file picker or deep links (e.g., when tapping a Markdown file from another app). It features dark/light mode theming, syntax-highlighted code blocks, GitHub-style Mermaid diagram rendering, LaTeX math formula rendering (block + inline, offline native SVG), native raw/inline HTML rendering (sanitized GitHub-style HTML mapped to real RN components — not a generic WebView — including `<details>` collapsibles and inline `<svg>`), and persistent theme preferences.
 
 ## Table of Contents
 
@@ -10,6 +10,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
 - [Mermaid Diagrams](#mermaid-diagrams)
+- [LaTeX Formulas](#latex-formulas)
 - [HTML Rendering](#html-rendering)
 - [Emoji Shortcodes](#emoji-shortcodes)
 - [Dependencies](#dependencies)
@@ -44,6 +45,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - Support for deep links (open `.md` files directly from file managers, email, messaging apps)
 - Syntax-highlighted code blocks using Prism.js themes
 - GitHub-style Mermaid diagram rendering: fenced ` ```mermaid ` blocks render as actual diagrams (theme-aware light/dark), fully offline via a bundled `mermaid` build, with graceful fallback to the raw code + error message on parse failure
+- LaTeX math formula rendering: block math `$$…$$` / `\[…\]` renders as centered, horizontally scrollable native SVG vectors; inline math `$…$` / `\(…\)` flows inline with text in wrapping paragraphs, headings and list items — fully offline via the bundled `mathjax-full` engine (TeX input → SVG output, no font files), theme-aware (light/dark), with graceful fallback to the raw LaTeX source + error message on parse failure
 - Native raw/inline HTML rendering: GitHub-style HTML in markdown (e.g. `<p align>`, `<br>`, `<b>/<i>/<code>/<sub>/<sup>/<span>`, `<a href>`, `<img>`, `<h1..h6>`, lists, `<details>`/`<summary>` collapsibles, and inline `<svg>`) is parsed, sanitized, and mapped to real React Native components (theme-aware) instead of showing as literal tags — so patterns like `### Flowchart [ <a>docs</a> - <a>live editor</a> ]` render with working tappable anchors. Images and badges load reliably (SVG via `react-native-svg`, raster with a visible error placeholder instead of an endless spinner), shields.io/GitHub badges are tappable, and `<details>`/`<summary>` is a real collapsible with the summary acting as the clickable header
 - GitHub-style `:emoji:` shortcodes (e.g. `:trophy:` → 🏆, `:rocket:` → 🚀) are replaced with their Unicode emoji in rendered text, while code blocks and URLs are left untouched
 - In-document anchor links: tapping a Table-of-Contents link such as `[Features](#features)` scrolls the view to the matching heading (GitHub-style slugs); external `http(s)`/`mailto` links still open in the browser
@@ -103,9 +105,10 @@ Markdown/
 │   ├── domain/                      # Pure business logic (no React/RN/Expo imports)
 │   │   ├── entities/                # MarkdownDocument, OpenFileRequest
 │   │   ├── value-objects/           # ThemeMode (+ nextMode), HeadingSlug (slugify)
-│   │   ├── services/                # themeResolution, markdownAst (extractText), mermaid (+ mermaid.test.ts)
+│   │   ├── services/                # themeResolution, markdownAst (extractText), mermaid (+ mermaid.test.ts), latex (+ latex.test.ts)
 │   │   │   ├── html/                # parseHtmlToNodes, sanitize, attr/href/src/svg/isSvgUrl/githubRawUrl helpers (+ *.test.ts)
-│   │   │   └── emoji.ts             # :shortcode: → Unicode emoji (replaceEmojiShortcodes) (+ emoji.test.ts)
+│   │   │   ├── emoji.ts             # :shortcode: → Unicode emoji (replaceEmojiShortcodes) (+ emoji.test.ts)
+│   │   │   └── latex.ts             # LaTeX math: markdown-it block/inline rules + mathjax-full TeX→SVG rendering (+ latex.test.ts)
 │   │   ├── repositories/            # Repository interfaces (ports): MarkdownRepository, ThemeRepository
 │   │   └── usecases/                # LoadMarkdown, ResolveInitialIntent, ToggleTheme, LoadTheme
 │   │
@@ -115,7 +118,7 @@ Markdown/
 │   │
 │   ├── presentation/                # UI layer
 │   │   ├── screens/                 # ViewerScreen, ErrorScreen, PickerScreen
-│   │   ├── components/              # ThemeToggle, LoadingScreen, markdown/ (MarkdownViewer, MermaidDiagram, mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
+│   │   ├── components/              # ThemeToggle, LoadingScreen, markdown/ (MarkdownViewer, MermaidDiagram, LatexFormula, mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
 │   │   ├── hooks/                   # useTheme, useFileIntents, useBackToPickerHandler, usePickFile
 │   │   ├── state/                   # Zustand stores: markdownStore, themeStore (delegate I/O to use-cases)
 │   │   └── theme/                   # palettes.ts (dark/light color schemes)
@@ -179,6 +182,33 @@ npm run inline:mermaid
 
 > **Tradeoff**: the inlined source adds ~3.27 MB to the JS bundle (the Android Hermes bundle is ~8.8 MB). In tests the generated file is swapped for the lightweight [`test-support/mermaidSourceStub.ts`](test-support/mermaidSourceStub.ts). Only mermaid's prebuilt `dist` bundle is consumed/inlined — `mermaid` is never imported into the React Native module graph.
 
+## LaTeX Formulas
+
+LaTeX math renders as **native SVG vectors** — no WebView, no font files, fully offline. Block math is centered and horizontally scrollable when wider than the screen; inline math flows with the surrounding text in wrapping paragraphs, headings, bullet/ordered list items and blockquotes.
+
+| Syntax             | Example                        | Renders                                            |
+| ------------------ | ------------------------------ | -------------------------------------------------- |
+| `$$…$$` (block)    | `$$\int_0^\infty e^{-x^2}dx$$` | Centered display formula (own line, scrollable)    |
+| `\[…\]` (block)    | `\[\sum_{i=1}^n i\]`           | Same as `$$…$$`                                    |
+| `$…$` (inline)     | `Euler's identity: $e^{i\pi}+1=0$` | Formula inline with text                      |
+| `\(…\)` (inline)   | `\(a+b\)`                      | Same as `$…$`                                      |
+
+**How it works**: parsing is a small own markdown-it plugin in [`latex.ts`](src/domain/services/latex.ts) (pure domain code — no React/RN): a core rule registered *before* the built-in `inline` rule splits paragraph bodies into `math_block` tokens around `$$…$$` / `\[…\]` (remaining text keeps normal paragraph handling), and an inline rule registered *before* `escape` emits `math_inline` tokens for `$…$` / `\(…\)` (before-escape is required — markdown-it's escape rule consumes `\(` as a literal paren; `$` escapes (`\$`) and backtick code spans are still consumed as before, and the rule runs before emphasis so `$a_b_c$` is not eaten by `_` emphasis). Rendering uses [`mathjax-full`](https://www.mathjax.org/) (TeX input → SVG output, pure JS, exact pin `3.2.2`) through its low-level SSR API (`liteAdaptor` — no DOM, no fonts: glyph outlines are embedded as `<path>` data in `<defs>` + `<use xlink:href>`), rendered natively via `react-native-svg`'s `SvgXml` in [`LatexFormula.tsx`](src/presentation/components/markdown/LatexFormula.tsx). The math strokes/fills with `currentColor`, which resolves from the theme text colour passed as the Svg `color` prop — formulas are theme-aware without re-rendering the SVG. Sizing: fixed target height per mode (inline 1.7×, display 2.4× of the 16px body font size) with the width derived from the svg `viewBox` aspect ratio. The engine is required lazily (first formula render), so formula-free documents pay nothing.
+
+**Delimiter rules** (unit-tested in [`latex.test.ts`](src/domain/services/latex.test.ts)): an opening `$` must not be followed by whitespace, `$`, or a digit (pandoc-style currency guard — `$5` is money), and a closing `$` must not be preceded by whitespace or followed by a digit (`$x$5` stays literal); `$$` runs never produce inline math; unterminated `$…` stays literal text. `\$` escapes and `` `$x$` `` code spans are never math. Block delimiters may span lines; escaped `\$\$` / `\\[` are not delimiters; empty formulas (`$$$$`) are not math.
+
+**Errors never crash**: TeX parse failures (e.g. `\frac{1}`) come back as a short message (MathJax marks them with `data-mjx-error`) and render a mermaid-style fallback — the raw LaTeX source in code-styled `Text` plus the error message (testID `latex-error-<index>`).
+
+**testIDs** (additive): `latex-block-<index>` (block wrapper), `latex-inline-<index>` (inline wrapper), `latex-error-<index>` (error fallback), indices from a per-render counter mirroring the mermaid one.
+
+**Limitations** (verified against the renderer's token pipeline):
+
+- **Table cells**: inline math inside `td`/`th` cells does not flow inline — cells render as plain column views, so a formula stacks onto its own line within the cell; block math `$$…$$` inside a cell is not split and stays literal text.
+- **`\[` / `\(` ambiguity**: with math enabled, `\[…\]` / `\(…\)` are always treated as math delimiters — an author writing a literal escaped bracket (`\[not math\]`) gets a formula instead; use a code span (`` `\[not math\]` ``) for literal brackets.
+- **Block math inside `<details>` bodies**: the `<details>` token re-association runs after the block-math core rule, so `$$…$$` inside a re-associated `<details>` body stays literal (inline `$…$` still works there).
+- **Known dependency note**: `mathjax-full@3.2.2` carries an npm *install-time* deprecation notice (v4 replaces it with `@mathjax/src`); the notice is registry metadata only — requiring the module prints nothing and runtime is unaffected. v4 was evaluated and rejected: its Node SSR loader is broken on Windows (ESM absolute-path imports) and its component files are minified browser bundles, not importable module sources.
+- **Bundle size**: the mathjax-full TeX+SVG module graph adds +1.53 MiB to the JS bundle (measured: 8,716,824 → 10,319,600 bytes; the largest contributor is embedded glyph-path metrics data) — same class of tradeoff as the inlined mermaid source above.
+
 ## HTML Rendering
 
 Raw and inline HTML inside Markdown is rendered **natively** — parsed, sanitized, and mapped to real React Native components — rather than handed to a generic WebView. This makes GitHub-style HTML render properly (theme-aware) instead of leaking literal tags into the text.
@@ -232,6 +262,7 @@ It is wired into [`MarkdownViewer.tsx`](src/presentation/components/markdown/Mar
 | `react-native-webview`                      | ^13.16.1 | WebView host for rendering Mermaid diagrams (Expo SDK 56-pinned)                                     |
 | `mermaid`                                   | 11.15.0  | Diagram engine (exact pin); only its `dist` bundle is inlined, not imported into the RN module graph |
 | `htmlparser2`                               | 9.1.0    | Pure-JS (Hermes-safe) HTML parser for native raw/inline HTML rendering                               |
+| `mathjax-full`                              | 3.2.2    | TeX input → SVG output engine for LaTeX math formulas (exact pin; pure JS, offline, no font files — rendered natively via react-native-svg `SvgXml`) |
 | `react-native-svg`                          | 15.15.4  | Renders inline `<svg>` via `SvgXml` and remote SVG images/badges via `SvgUri` (Expo SDK 56-pinned)   |
 | `punycode`                                  | ^2.3.1   | Polyfill for Node.js core module (required by markdown-it)                                           |
 
@@ -398,7 +429,7 @@ The project has two independent test layers, each with its own Jest config so th
 
 ### Unit Tests (Jest + SWC)
 
-Unit tests run in a plain Node environment via [`@swc/jest`](https://github.com/swc-project/jest) (no emulator, no Metro, no Expo runtime). They cover pure domain code — `slugify`, `nextMode`, theme resolution, `extractText` — and the use-cases with **mocked repository ports** (the payoff of the DIP design: business logic is testable without any native modules).
+Unit tests run in a plain Node environment via [`@swc/jest`](https://github.com/swc-project/jest) (no emulator, no Metro, no Expo runtime). They cover pure domain code — `slugify`, `nextMode`, theme resolution, `extractText`, the LaTeX parsing/rendering helpers (rules + `mathjax-full` TeX→SVG) — and the use-cases with **mocked repository ports** (the payoff of the DIP design: business logic is testable without any native modules).
 
 ```bash
 # Run the unit suite once
@@ -551,6 +582,7 @@ Decide which layer your change belongs to before writing code. The dependency ru
 | Implement a port against Expo/native/storage           | `src/data/<feature>/` and wire it in `src/app/container.ts`                                                                                                                                                                |
 | Add UI (screen, component, hook, Zustand slice)        | `src/presentation/{screens,components,hooks,state}/`                                                                                                                                                                       |
 | Render a new fenced-block type (like Mermaid)          | Add a fence rule in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx); keep pure parse/build helpers in `src/domain/services/`                                                               |
+| Render LaTeX math (block/inline)            | Pure markdown-it rules + engine helpers (mathjax-full TeX→SVG) in [`latex.ts`](src/domain/services/latex.ts); the native `SvgXml` component in [`LatexFormula.tsx`](src/presentation/components/markdown/LatexFormula.tsx); wire the rules + render rules in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) |
 | Support a new raw/inline HTML tag                      | Add it to the sanitizer allow-list in [`htmlSanitize.ts`](src/domain/services/html/htmlSanitize.ts), then map it to a native component in [`HtmlRenderer.tsx`](src/presentation/components/markdown/html/HtmlRenderer.tsx) |
 | Change app wiring / composition                        | `src/app/App.tsx`, `src/app/container.ts`                                                                                                                                                                                  |
 

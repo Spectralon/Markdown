@@ -28,15 +28,22 @@ import {
   NativeSyntheticEvent,
   Platform,
   ScrollView,
+  StyleSheet,
   Text as RNText,
   View as RNView,
 } from "react-native";
-import Markdown, { renderRules, MarkdownIt } from "react-native-markdown-display";
+import Markdown, {
+  renderRules,
+  MarkdownIt,
+  hasParents,
+} from "react-native-markdown-display";
 import { Highlight, themes } from "prism-react-renderer";
 
 import {
   slugify,
   extractText,
+  createMathBlockRule,
+  createMathInlineRule,
   isElement,
   isMermaidFence,
   isSvgUrl,
@@ -53,6 +60,7 @@ import { useTheme } from "@/presentation/hooks/useTheme";
 import { darkTokenColors, lightTokenColors } from "./prismTokenColors";
 import { createMarkdownStyles } from "./markdownStyles";
 import MermaidDiagram from "./MermaidDiagram";
+import LatexFormula from "./LatexFormula";
 import Collapsible from "./html/Collapsible";
 import HtmlRenderer, { type HtmlCounters } from "./html/HtmlRenderer";
 import MarkdownImage from "./html/MarkdownImage";
@@ -64,6 +72,35 @@ import ScrollToTopButton, {
 // Kept small so the affordance shows soon after the user leaves the top, but
 // large enough that it stays hidden at/near the top of the document.
 const SCROLL_TO_TOP_THRESHOLD = 200;
+
+/**
+ * Text-style property names, copied from react-native-markdown-display's
+ * `src/lib/data/textStyleProps.js` (the module exports it at runtime but its
+ * type defs do NOT re-export it). Consumed by the `list_item` override below
+ * to merge inherited text styles into the bullet/number icon exactly like the
+ * library's own rule does.
+ */
+const LIST_TEXT_STYLE_PROPS: string[] = [
+  "textShadowOffset",
+  "color",
+  "fontSize",
+  "fontStyle",
+  "fontWeight",
+  "lineHeight",
+  "textAlign",
+  "textDecorationLine",
+  "textShadowColor",
+  "fontFamily",
+  "textShadowRadius",
+  "includeFontPadding",
+  "textAlignVertical",
+  "fontVariant",
+  "letterSpacing",
+  "textDecorationColor",
+  "textDecorationStyle",
+  "textTransform",
+  "writingDirection",
+];
 
 // Custom fence (code block with language) renderer with prism syntax highlighting
 const createFence = (tokenColors: Record<string, string>, codeBg: string) => {
@@ -263,6 +300,12 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   const mermaidIndexRef = useRef(0);
   mermaidIndexRef.current = 0;
 
+  // Per-render counter giving each LaTeX formula a stable index for its
+  // testID (`latex-block-<n>` / `latex-inline-<n>` / `latex-error-<n>`),
+  // reset exactly like mermaidIndexRef above.
+  const latexIndexRef = useRef(0);
+  latexIndexRef.current = 0;
+
   // markdown-it instance WITH `html: true` so raw/inline HTML produces
   // `html_block`/`html_inline` tokens (the stock lib instance omits `html`).
   // Same options the library uses otherwise (typographer + linkify). Memoized:
@@ -273,6 +316,25 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
       linkify: true,
       html: true,
     });
+    // LaTeX math (LaTeX feature) — block-math splitting as a core rule
+    // BEFORE the built-in `inline` rule: it sees the RAW paragraph content
+    // and turns `$$…$$` / `\[…\]` into `math_block` tokens, keeping the
+    // remaining text in fresh paragraph triplets that the `inline` rule
+    // (running AFTER it) parses normally. Headings/fences/code blocks/table
+    // cells are not paragraph bodies → untouched.
+    instance.core.ruler.before("inline", "math_block", createMathBlockRule());
+    // Inline math (`$…$` / `\(…\)`) as an inline-ruler rule BEFORE `escape`:
+    // markdown-it's escape rule consumes `\(` as a literal paren (its
+    // escapable set includes `()`), so registering between escape and
+    // emphasis would make `\(...\)` math impossible. Before-escape still
+    // honours the original goals — this rule never fires at `\$` or backtick
+    // positions, so escapes and code spans are consumed exactly as before,
+    // and it runs before emphasis, so `$a_b_c$` is not eaten by `_` emphasis.
+    instance.inline.ruler.before(
+      "escape",
+      "math_inline",
+      createMathInlineRule(),
+    );
     // Emoji shortcode transform (Fix 3): run as a core rule AFTER inline
     // parsing so we only touch `text` tokens. `code_inline`, fences and link
     // destinations are SEPARATE token types (never `text`), so code spans and
@@ -376,28 +438,42 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         // headings (the plain `headingN` carries text-only props).
         const headingStyle =
           styles[`_VIEW_SAFE_heading${level}`] ?? styles[`heading${level}`];
-        // Inline-badge headings (e.g. `## Contributors [![…]](…) [![…]](…)`):
-        // the badges arrive as `blocklink`/`image` children alongside the text
-        // `textgroup`. The plain heading `<RNView>` has no flexDirection/flexWrap,
-        // so on RN-web it lays the badges out as a single non-wrapping row that
-        // overflows off-screen (and on native they cram onto one line). When any
-        // inline badge is present, render the heading as a wrapping flex row and
-        // pin each badge to its natural width via `_badgeItem` so the row wraps —
-        // the same mechanism the `paragraph` badge-row fix uses. Heading text
-        // groups stay as ordinary inline `<RNText>` siblings. The `MarkdownImage`
-        // elements (and their `markdown-html-image-<index>` testIDs) are only
+        // Inline-badge headings (e.g. `## Contributors [![…]](…) [![…]](…)`)
+        // and headings with inline LaTeX math: the badges arrive as
+        // `blocklink`/`image` children and formulas as `math_inline`
+        // children alongside the text `textgroup`. The plain heading
+        // `<RNView>` has no flexDirection/flexWrap, so on RN-web the badges
+        // lay out as a single non-wrapping row that overflows off-screen
+        // (and on native they cram onto one line); a formula would stack
+        // onto its own line. When either is present, render the heading as a
+        // wrapping flex row and pin each badge/formula to its natural width
+        // (`_badgeItem`/`_mathItem`) so the row wraps — the same mechanism
+        // the `paragraph` badge-row fix uses. Heading text groups stay as
+        // ordinary inline `<RNText>` siblings. The `MarkdownImage` elements
+        // (and their `markdown-html-image-<index>` testIDs) are only
         // re-parented, never replaced.
         const kids: any[] = node.children ?? [];
         const isBadge = (c: any) =>
           c?.type === "blocklink" || c?.type === "image";
+        // LaTeX inline math (LaTeX feature): a `math_inline` child arrives
+        // as a DIRECT child of the heading View (the math rules set
+        // `block = true`, so the token escapes the textgroup <Text>
+        // grouping). Render it in the same wrapping row as badges so the
+        // formula flows with the heading text instead of stacking below.
+        const isMath = (c: any) => c?.type === "math_inline";
         const hasBadge = kids.some(isBadge);
-        if (hasBadge) {
+        const hasMath = kids.some(isMath);
+        if (hasBadge || hasMath) {
           const items = kids
             .map((kid, i) => ({ kid, el: (children as any[])[i] }))
             .filter(({ el }) => React.isValidElement(el))
             .map(({ kid, el }, i) =>
               isBadge(kid) ? (
                 <RNView key={`b-${i}`} style={styles._badgeItem}>
+                  {el}
+                </RNView>
+              ) : isMath(kid) ? (
+                <RNView key={`m-${i}`} style={styles._mathItem}>
                   {el}
                 </RNView>
               ) : (
@@ -474,6 +550,155 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   const customRenderRules = {
     ...renderRules,
     fence: fenceRule,
+    // LaTeX block math (`$$…$$` / `\[…\]`) — the raw latex lives in
+    // `node.content` (leaf token). LatexFormula renders it via mathjax-full
+    // → SvgXml: centered, horizontally scrollable when wider than the screen.
+    // Index from the per-render latexIndexRef counter (testID
+    // `latex-block-<n>`, error fallback `latex-error-<n>`).
+    math_block: (node: any) => {
+      const index = latexIndexRef.current++;
+      return (
+        <LatexFormula
+          key={node.key}
+          latex={node.content ?? ""}
+          displayMode
+          index={index}
+          color={markdownStyles.body?.color ?? colors.primaryText}
+          fontSize={markdownStyles.body?.fontSize ?? 16}
+        />
+      );
+    },
+    // LaTeX inline math (`$…$` / `\(…\)`) — same component in inline mode
+    // (testID `latex-inline-<n>`). Normally rendered inside the paragraph /
+    // heading / list-item math rows below; in containers without a math row
+    // (e.g. table cells) it is a direct child of the container View and
+    // stacks there — a documented limitation (README, "LaTeX Formulas").
+    math_inline: (node: any) => {
+      const index = latexIndexRef.current++;
+      return (
+        <LatexFormula
+          key={node.key}
+          latex={node.content ?? ""}
+          displayMode={false}
+          index={index}
+          color={markdownStyles.body?.color ?? colors.primaryText}
+          fontSize={markdownStyles.body?.fontSize ?? 16}
+        />
+      );
+    },
+    // LaTeX in list items: the library's `list_item` rule renders item
+    // content into a plain (column) View, so a `math_inline` child would
+    // stack onto its own line instead of flowing inline. When a list item
+    // contains inline math, render a faithful copy of the library rule
+    // (react-native-markdown-display src/lib/renderRules.js `list_item`)
+    // but give the content View the wrapping-row layout. Without math →
+    // delegate to the stock rule UNCHANGED. (Block math `$$…$$` inside a
+    // list item is NOT row-wrapped — it renders as its own centered line,
+    // which is the correct block layout.)
+    list_item: (
+      node: any,
+      children: React.ReactNode[],
+      parent: any,
+      styles: Record<string, any>,
+      inheritedStyles: Record<string, any> = {},
+    ) => {
+      const kids: any[] = node.children ?? [];
+      if (!kids.some((c) => c?.type === "math_inline")) {
+        // The stock rule is always defined by the library.
+        return renderRules.list_item!(
+          node,
+          children,
+          parent,
+          styles,
+          inheritedStyles,
+        );
+      }
+
+      // Mirror of the library rule's icon styling: merge inherited text
+      // styles into the bullet/number icon.
+      const refStyle = {
+        ...inheritedStyles,
+        ...StyleSheet.flatten(styles.list_item),
+      };
+      const refKeys = Object.keys(refStyle);
+      const iconStyle: Record<string, any> = {};
+      for (let b = 0; b < refKeys.length; b++) {
+        if (LIST_TEXT_STYLE_PROPS.includes(refKeys[b])) {
+          iconStyle[refKeys[b]] = refStyle[refKeys[b]];
+        }
+      }
+
+      const contentChildren = (children as any[]).map((el, i) =>
+        kids[i]?.type === "math_inline" ? (
+          <RNView key={`m-${i}`} style={styles._mathItem}>
+            {el}
+          </RNView>
+        ) : (
+          el
+        ),
+      );
+
+      if (hasParents(parent, "bullet_list")) {
+        return (
+          <RNView key={node.key} style={styles._VIEW_SAFE_list_item}>
+            <RNText
+              style={[iconStyle, styles.bullet_list_icon]}
+              accessible={false}
+            >
+              {Platform.select({
+                android: "\u2022",
+                ios: "\u00B7",
+                default: "\u2022",
+              })}
+            </RNText>
+            <RNView
+              style={[
+                styles._VIEW_SAFE_bullet_list_content,
+                styles._mathRowContent,
+              ]}
+            >
+              {contentChildren}
+            </RNView>
+          </RNView>
+        );
+      }
+
+      if (hasParents(parent, "ordered_list")) {
+        const orderedListIndex = parent.findIndex(
+          (el: any) => el.type === "ordered_list",
+        );
+        const orderedList = parent[orderedListIndex];
+        let listItemNumber: number;
+        if (orderedList?.attributes?.start) {
+          listItemNumber = orderedList.attributes.start + node.index;
+        } else {
+          listItemNumber = node.index + 1;
+        }
+        return (
+          <RNView key={node.key} style={styles._VIEW_SAFE_list_item}>
+            <RNText style={[iconStyle, styles.ordered_list_icon]}>
+              {listItemNumber}
+              {node.markup}
+            </RNText>
+            <RNView
+              style={[
+                styles._VIEW_SAFE_ordered_list_content,
+                styles._mathRowContent,
+              ]}
+            >
+              {contentChildren}
+            </RNView>
+          </RNView>
+        );
+      }
+
+      // Defensive fallback (the library keeps the same branch "just in case").
+      return (
+        <RNView key={node.key} style={styles._VIEW_SAFE_list_item}>
+          <RNView style={styles._mathRowContent}>{contentChildren}</RNView>
+        </RNView>
+      );
+    },
     // `<details>` disclosure whose body was re-associated from blank-line-split
     // sibling Markdown by the `details_reassoc` core rule. `children` is
     // [summary?, ...body]; render the body (real Markdown — list/link AST nodes
@@ -591,6 +816,31 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
                 {el}
               </RNView>
             ))}
+          </RNView>
+        );
+      }
+      // LaTeX inline-math paragraphs (LaTeX feature): when ANY direct child
+      // is a `math_inline` token, render the children into a wrapping flex
+      // row so the formula flows inline with the surrounding text runs
+      // (`textgroup` <Text> elements and formula Views become row items and
+      // wrap together, baseline-centred). Badge runs keep priority above;
+      // paragraphs without math fall through UNCHANGED (badge-row logic and
+      // the stock renderer are untouched).
+      const hasMath = kids.some((c) => c?.type === "math_inline");
+      if (hasMath) {
+        return (
+          <RNView key={node.key} style={styles._mathRow}>
+            {(children as any[]).map((el, i) =>
+              kids[i]?.type === "math_inline" ? (
+                // Pin the formula to its natural width (same rationale as
+                // _badgeItem in the badge-row fix above).
+                <RNView key={`m-${i}`} style={styles._mathItem}>
+                  {el}
+                </RNView>
+              ) : (
+                el
+              ),
+            )}
           </RNView>
         );
       }

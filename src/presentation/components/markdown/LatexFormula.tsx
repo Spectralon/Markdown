@@ -1,0 +1,159 @@
+/**
+ * LatexFormula — render one LaTeX math formula as a native SVG vector.
+ *
+ * Pipeline (LaTeX feature):
+ *  - `renderLatexSvg` (domain/services/latex.ts) converts the raw LaTeX with
+ *    mathjax-full (TeX input → SVG output; pure JS, fully offline, NO font
+ *    files — glyph outlines are embedded as `<path>` data inside `<defs>` and
+ *    referenced via `<use xlink:href>`). Parse errors come back as
+ *    `{ error }` — they never throw.
+ *  - The SVG string renders through `react-native-svg`'s `SvgXml`. The math
+ *    strokes/fills with `currentColor`, which resolves natively from the
+ *    `color` prop (theme-aware: dark/light just swap the prop value; the SVG
+ *    string itself is theme-independent).
+ *  - Sizing: fixed target height per mode (`INLINE_HEIGHT_FACTOR` 1.7× /
+ *    `DISPLAY_HEIGHT_FACTOR` 2.4× of the body font size) with the width
+ *    derived from the svg viewBox aspect ratio (`computeFormulaSize`).
+ *    MathJax's own `ex`-unit width/height attributes are ignored (they are
+ *    overridden by the explicit pixel props on SvgXml).
+ *
+ * Block mode: centered container; formulas wider than the available width
+ * pan horizontally (the `minWidth: '100%'` inner View centers narrow
+ * formulas and grows to the formula width for wide ones — mirrors the fence
+ * renderer's horizontal ScrollView pattern in MarkdownViewer.tsx).
+ * Inline mode: bare wrapper around the formula — the parent math row
+ * (paragraph/heading/list_item) owns wrapping and alignment.
+ *
+ * Error fallback mirrors MermaidDiagram: code-styled raw LaTeX source plus a
+ * short error message; nothing here can crash the document.
+ *
+ * testIDs (additive):
+ *  - `latex-block-<index>`  on the block-mode wrapper View
+ *  - `latex-inline-<index>` on the inline-mode wrapper View
+ *  - `latex-error-<index>`  on the error-fallback View (mirrors
+ *    `mermaid-error-<index>`)
+ */
+import React, { useMemo } from "react";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { SvgXml } from "react-native-svg";
+
+import { computeFormulaSize, renderLatexSvg } from "@/domain";
+import { useTheme } from "@/presentation/hooks/useTheme";
+
+interface LatexFormulaProps {
+  /** Raw LaTeX source (delimiters stripped by the markdown-it rules). */
+  latex: string;
+  /** true = block (display) math, false = inline math. */
+  displayMode: boolean;
+  /** Per-render index for the testID (MarkdownViewer's latexIndexRef). */
+  index: number;
+  /** Theme text colour — resolves the SVG's `currentColor` paint. */
+  color: string;
+  /** Body font size the height factors apply to (default 16 = body size). */
+  fontSize?: number;
+}
+
+function LatexFormula({
+  latex,
+  displayMode,
+  index,
+  color,
+  fontSize = 16,
+}: LatexFormulaProps) {
+  const { colors } = useTheme();
+
+  // Engine call memoized per (latex, displayMode): theme changes only update
+  // the `color` prop (currentColor resolves natively — no re-render needed).
+  const result = useMemo(
+    () => renderLatexSvg(latex, displayMode),
+    [latex, displayMode],
+  );
+
+  const size =
+    "svg" in result
+      ? computeFormulaSize(result.svg, displayMode, fontSize)
+      : null;
+
+  // Error fallback (parse error — or the defensive no-viewBox case): raw
+  // source + message, mirroring MermaidDiagram's error UX.
+  if ("error" in result || size === null) {
+    const message =
+      "error" in result ? result.error : "Could not determine formula size";
+    return (
+      <View
+        testID={`latex-error-${index}`}
+        style={[
+          styles.errorWrapper,
+          {
+            backgroundColor: colors.codeBackground,
+            borderColor: colors.border,
+          },
+        ]}
+      >
+        <Text style={[styles.errorMessage, { color: colors.accentRed }]}>
+          {`LaTeX render error: ${message}`}
+        </Text>
+        <Text style={[styles.code, { color: colors.primaryText }]}>{latex}</Text>
+      </View>
+    );
+  }
+
+  const wrapperId = displayMode
+    ? `latex-block-${index}`
+    : `latex-inline-${index}`;
+
+  if (displayMode) {
+    return (
+      <View testID={wrapperId} style={styles.blockWrapper}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={[styles.scrollContent, { minWidth: "100%" }]}>
+            <SvgXml
+              xml={result.svg}
+              width={size.width}
+              height={size.height}
+              color={color}
+            />
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  return (
+    <View testID={wrapperId}>
+      <SvgXml
+        xml={result.svg}
+        width={size.width}
+        height={size.height}
+        color={color}
+      />
+    </View>
+  );
+}
+
+export default React.memo(LatexFormula);
+
+const styles = StyleSheet.create({
+  blockWrapper: {
+    marginVertical: 4,
+    width: "100%",
+  },
+  scrollContent: {
+    alignItems: "center",
+  },
+  errorWrapper: {
+    marginVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    padding: 8,
+  },
+  errorMessage: {
+    fontFamily: "monospace",
+    fontSize: 12,
+    marginBottom: 6,
+  },
+  code: {
+    fontFamily: "monospace",
+    fontSize: 13,
+  },
+});
