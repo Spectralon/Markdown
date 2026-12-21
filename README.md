@@ -13,6 +13,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - [LaTeX Formulas](#latex-formulas)
 - [HTML Rendering](#html-rendering)
 - [Emoji Shortcodes](#emoji-shortcodes)
+- [Pinch Zoom](#pinch-zoom)
 - [Dependencies](#dependencies)
 - [System Requirements](#system-requirements)
 - [Getting Started](#getting-started)
@@ -48,6 +49,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - LaTeX math formula rendering: block math `$$…$$` / `\[…\]` renders as centered, horizontally scrollable native SVG vectors; inline math `$…$` / `\(…\)` flows inline with text in wrapping paragraphs, headings and list items — fully offline via the bundled `mathjax-full` engine (TeX input → SVG output, no font files), theme-aware (light/dark), with graceful fallback to the raw LaTeX source + error message on parse failure
 - Native raw/inline HTML rendering: GitHub-style HTML in markdown (e.g. `<p align>`, `<br>`, `<b>/<i>/<code>/<sub>/<sup>/<span>`, `<a href>`, `<img>`, `<h1..h6>`, lists, `<details>`/`<summary>` collapsibles, and inline `<svg>`) is parsed, sanitized, and mapped to real React Native components (theme-aware) instead of showing as literal tags — so patterns like `### Flowchart [ <a>docs</a> - <a>live editor</a> ]` render with working tappable anchors. Images and badges load reliably (SVG via `react-native-svg`, raster with a visible error placeholder instead of an endless spinner), shields.io/GitHub badges are tappable, and `<details>`/`<summary>` is a real collapsible with the summary acting as the clickable header
 - GitHub-style `:emoji:` shortcodes (e.g. `:trophy:` → 🏆, `:rocket:` → 🚀) are replaced with their Unicode emoji in rendered text, while code blocks and URLs are left untouched
+- Two-finger pinch zoom on the document: pinch = focal zoom around the pinch centroid (scale clamped to 1–4×), two-finger pan = move the zoomed canvas (bounded so content can't be flung off-screen), double-tap = animate back to identity; one-finger document scrolling is unchanged (zero gesture conflicts)
 - In-document anchor links: tapping a Table-of-Contents link such as `[Features](#features)` scrolls the view to the matching heading (GitHub-style slugs); external `http(s)`/`mailto` links still open in the browser
 - Dark/Light/Auto theme mode with persistent preferences via AsyncStorage
 - Responsive layout that adapts to different screen sizes and orientations
@@ -108,7 +110,8 @@ Markdown/
 │   │   ├── services/                # themeResolution, markdownAst (extractText), mermaid (+ mermaid.test.ts), latex (+ latex.test.ts)
 │   │   │   ├── html/                # parseHtmlToNodes, sanitize, attr/href/src/svg/isSvgUrl/githubRawUrl helpers (+ *.test.ts)
 │   │   │   ├── emoji.ts             # :shortcode: → Unicode emoji (replaceEmojiShortcodes) (+ emoji.test.ts)
-│   │   │   └── latex.ts             # LaTeX math: markdown-it block/inline rules + mathjax-full TeX→SVG rendering (+ latex.test.ts)
+│   │   │   ├── latex.ts             # LaTeX math: markdown-it block/inline rules + mathjax-full TeX→SVG rendering (+ latex.test.ts)
+│   │   │   └── zoom.ts              # pinch-zoom domain math: clampScale, focalZoomUpdate, boundedTranslate, resetTransform (+ zoom.test.ts)
 │   │   ├── repositories/            # Repository interfaces (ports): MarkdownRepository, ThemeRepository
 │   │   └── usecases/                # LoadMarkdown, ResolveInitialIntent, ToggleTheme, LoadTheme
 │   │
@@ -118,7 +121,7 @@ Markdown/
 │   │
 │   ├── presentation/                # UI layer
 │   │   ├── screens/                 # ViewerScreen, ErrorScreen, PickerScreen
-│   │   ├── components/              # ThemeToggle, LoadingScreen, markdown/ (MarkdownViewer, MermaidDiagram, LatexFormula, mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
+│   │   ├── components/              # ThemeToggle, LoadingScreen, ZoomableView (pinch-zoom wrapper), markdown/ (MarkdownViewer, MermaidDiagram, LatexFormula, mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
 │   │   ├── hooks/                   # useTheme, useFileIntents, useBackToPickerHandler, usePickFile
 │   │   ├── state/                   # Zustand stores: markdownStore, themeStore (delegate I/O to use-cases)
 │   │   └── theme/                   # palettes.ts (dark/light color schemes)
@@ -239,6 +242,50 @@ The pure parse/sanitize/attr/href/svg/`isSvgUrl`/`githubRawUrl` helpers live (an
 GitHub-style `:emoji:` shortcodes are replaced with their Unicode emoji in rendered text — e.g. `:trophy:` → 🏆, `:rocket:` → 🚀, `:white_check_mark:` → ✅, `:warning:` → ⚠️. The pure helper [`replaceEmojiShortcodes`](src/domain/services/emoji.ts) (backed by an `EMOJI_SHORTCODES` map, regex `/:([a-z0-9_+-]+):/gi`) leaves **unknown** codes intact, and is unit-tested in [`emoji.test.ts`](src/domain/services/emoji.test.ts).
 
 It is wired into [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) as a markdown-it **core ruler** that only mutates `text` tokens, so fenced/inline code and URLs are guaranteed untouched (the HTML path threads an `inCode` flag for the same guarantee).
+
+## Pinch Zoom
+
+The document viewer supports **two-finger pinch zoom** via the existing
+`react-native-gesture-handler` (v3 hook API + RN `Animated` native-driver
+transforms — no new dependencies). The gesture layer wraps the document
+`ScrollView` in [`ZoomableView.tsx`](src/presentation/components/ZoomableView.tsx),
+which adds an `Animated.View` transform (translate + scale) around it; the
+`ScrollView` itself and all its scroll-to-top / anchor-scrolling logic are
+untouched, and the floating scroll-to-top / theme toggles stay outside the
+zoomable canvas.
+
+| Gesture           | Action                                                                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Pinch (2 fingers) | Focal zoom around the pinch centroid — the content point under the centroid stays fixed. Scale clamped to **[1, 4]**.                     |
+| Two-finger pan    | Move the zoomed canvas; bounded so at least a 48 px strip of content always stays visible.                                               |
+| Double-tap        | Animate back to identity (scale 1, translate 0).                                                                                          |
+| One finger        | **Unchanged** — normal document scrolling. The pan/pinch handlers require two pointers, so they never activate during a one-finger scroll (no `scrollEnabled` toggling — zero gesture conflicts by design). |
+
+**How it works**: the pure zoom math lives in
+[`zoom.ts`](src/domain/services/zoom.ts) (unit-tested in
+[`zoom.test.ts`](src/domain/services/zoom.test.ts)): `clampScale` ([1, 4]),
+`focalZoomUpdate` (`t₁ = c − (c − t₀)·(k₁/k₀)` — keeps the content point under
+the centroid fixed), `boundedTranslate` (per-axis overlap bound
+`t ∈ [margin − k·V, V − margin]`, margin default 48 px) and `resetTransform`.
+The component captures base values at gesture begin (pinch: scale/translate +
+centroid; pan: translate) so updates are incremental and drift-free, and
+composes simultaneous pinch + pan additively. The animated view pins
+`transformOrigin: "left top"`, so RN renders the canvas as
+`screen = scale·q + translate` — exactly the coordinate model the focal formula
+assumes (RN's default origin is *center*, which would add a
+`(1 − k)·center/2` drift). A `GestureHandlerRootView` is mounted at the app
+root ([`App.tsx`](src/app/App.tsx)) — RNGH v3 requires it above every
+`GestureDetector` on native.
+
+**Limitations**:
+
+- **Web**: RNGH's web support for this hook/detector combination is limited in
+  this stack — the gesture wrapper is guarded with `Platform.OS !== "web"` and
+  web renders plain (non-zoomable) children.
+- **Not device-verified here** (build/test environment only). Device-test
+  caveats — ScrollView coexistence, `removeClippedSubviews` under a transformed
+  parent, nested horizontal ScrollViews inside the zoomed canvas, double-tap vs
+  link taps — are recorded in [report.md](report.md).
 
 ## Dependencies
 

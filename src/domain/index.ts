@@ -53,6 +53,19 @@ export type {
   ColorPalettePair,
 } from "./services/themeResolution";
 
+// Pinch-zoom math (pinch-zoom feature) — pure, React-free; consumed by
+// ZoomableView.tsx (see services/zoom.ts for the coordinate model).
+export {
+  clampScale,
+  focalZoomUpdate,
+  boundedTranslate,
+  resetTransform,
+  ZOOM_MIN_SCALE,
+  ZOOM_MAX_SCALE,
+  ZOOM_DEFAULT_EDGE_MARGIN,
+} from "./services/zoom";
+export type { ZoomTransform, ZoomPoint } from "./services/zoom";
+
 // Raw/inline HTML rendering helpers (ARCHITECTURE.md §11.5) — pure, React-free.
 export {
   parseHtmlToNodes,

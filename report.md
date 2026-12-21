@@ -143,3 +143,80 @@
   placeholder (same wrapper testID) until then; the `useMemo` result keyed on (latex, displayMode)
   is reused, so the engine never runs twice per formula. Deliberately NOT scroll-position-gated:
   a setState per scroll event would re-render the whole tree — worse than the burst.
+- **RNGH 3.0.1 API reality** (pinch-zoom feature, established 2026-12-21 against the INSTALLED
+  package sources): the legacy `Gesture.Pinch()` builder API still exists but every entry of
+  `GestureObjects` is `@deprecated` ("migrate to the new, hook-based API"). The v3-blessed API is
+  hooks + detector: `usePinchGesture` / `usePanGesture` / `useTapGesture` composed with
+  `useSimultaneousGestures`, attached via `GestureDetector` (exported from `./v3`). Callback
+  mapping (`eventHandler.ts` → `getHandler`): BEGAN→`onBegin`, ACTIVE→`onActivate` (carries the
+  EXTENDED data — pinch `scale/focalX/focalY`, pan `translationX/Y/changeX/Y`), UPDATE→`onUpdate`,
+  END→`onDeactivate`, FINALIZE→`onFinalize`. Reanimated is NOT a dependency here: `disableReanimated:
+  true` in the config routes callbacks through the plain-JS `jsEventHandler` path (RNGH's own
+  example app does exactly this with RN `Animated` + `useNativeDriver` — see
+  apps/common-app `showcase/animated`). `GestureDetector` THROWS in DEV unless inside a
+  `GestureHandlerRootView` (`useEnsureGestureHandlerRootView`) → mounted at the app root in
+  `src/app/App.tsx`.
+- **Native detector layout** (RNGH v3): `NativeDetector` renders the native
+  `RNGestureHandlerDetectorView` (a `ReactViewGroup`) with a FIXED style
+  `{display: 'contents'}` — no user style prop exists. The child participates in the grandparent's
+  layout (RN docs: `display` supports `'contents'`), so the wrapped `Animated.View`'s `flex: 1`
+  resolves against MarkdownViewer's root View. Coordinate resolution descends into the detector's
+  SINGLE child (`GestureHandler.coordinateView`) — keep exactly one child.
+- **Gesture event coordinate space** (key finding, verified in RN 0.85.3 + RNGH 3.0.1 sources):
+  RN Android applies transform styles by DECOMPOSING the transform matrix into
+  `setTranslationX/Y` + `setScaleX/Y` + rotation (`BaseViewManager.setTransformProperty` →
+  `TransformHelper.processTransform` + `MatrixMathHelper.decomposeMatrix`) — NOT `View.setMatrix`.
+  RNGH's orchestrator inverse-transforms event coordinates only when `view.matrix` is NON-identity
+  (`transformEventToViewCoords`); for RN transform styles the matrix stays identity → pinch
+  `focalX/focalY` and pan `translationX/Y` are stable SCREEN-space values, unaffected by the live
+  zoom transform (no feedback loop / oscillation). (RN's own `TouchTargetHelper` matrix check only
+  sees an explicit `setMatrix` user matrix.)
+- **Android default transform origin is "center"** (RN docs `transformOrigin` default; with the
+  prop absent, `TransformHelper` builds the raw matrix and the view's default center pivot applies).
+  The focal-zoom formula `t1 = c − (c − t0)·(k1/k0)` assumes origin-at-top-left
+  (`screen = k·q + t`); with the default center origin Android renders an extra
+  `(1 − k)·center/2` drift → `ZoomableView` pins `transformOrigin: "left top"` (RN 0.85.3
+  `processTransformOrigin` maps it to `[0, 0]`; the origin wrapping
+  `T(o − center)·M·T(center − o)` then cancels out → clean top-left scale). Transform ARRAY order
+  is CSS order (translate listed first = applied last to the point → translate stays in unscaled
+  screen px at any zoom).
+- **Android native pinch/pan event semantics** (`PinchGestureHandler.kt` / `PanGestureHandler.kt`):
+  pinch `scale` resets to exactly 1.0 AT activation (`activate()` → `resetProgress()`) and the first
+  ACTIVE event reports 1.0 — so `base * e.scale` from an activation-captured base is drift-free;
+  `focalX/focalY` = ScaleGestureDetector focus point in the coordinate view's space; `onScale`
+  fires ONLY on span change (a pure two-finger pan emits no pinch updates → the pan handler owns
+  translation, and vice versa). Pan `translationX/Y` = cumulative from activation
+  (`resetProgress()` at activation, offset-rebasing on pointer add/remove); `minPointers: 2` makes
+  a one-finger drag never activate the pan (one-finger scrolling passes through untouched).
+- **Web guard**: RNGH v3 HAS web implementations (`NativeProxy.web`, `HostGestureDetector.web`),
+  but the hook + detector + RN ScrollView combination is unverified in this stack — the wrapper is
+  guarded with `Platform.OS !== "web"` (plain children on web); noted in README limitations.
+- **removeClippedSubviews + transform** (device-test risk): the markdown ScrollView
+  (`removeClippedSubviews={!hasMermaidFence}`) now lives inside a SCALED/TRANSLATED Animated.View.
+  Android subtree clipping under a transformed parent has known edge cases (clipped children can
+  disappear/mis-render while zoomed). Comment added at the prop in `MarkdownViewer.tsx`; known
+  workaround = force `removeClippedSubviews={false}`.
+- **Pinch-zoom device-test caveats** (not device-verifiable in the agent sandbox — user tests on a
+  real phone): (1) one-finger scroll pass-through under the detector (pan/pinch require 2 pointers;
+  `scrollEnabled` never toggled); (2) double-tap vs link taps — a `numberOfTaps: 2` tap handler does
+  not activate on a single tap, but the SECOND tap of a double-tap landing on a link may also fire
+  the link's onPress (rare race); (3) nested horizontal ScrollViews (block math) and mermaid
+  WebViews inside the scaled canvas — touch mapping under the parent transform; (4) the detector's
+  `display: contents` sizing on real devices.
+- **Pinch-zoom APK rebuild** (2026-12-21): same recipe as above — `.tmp\fix-verify-globs.cjs` was
+  NOT re-runnable this session (node script execution policy-blocked) but a read-only grep/read of
+  all 8 `build.ninja` files confirmed the phony `VerifyGlobs.cmake_force` dep was already stripped
+  (idempotency satisfied); built with the `-x` ×8 `buildCMakeRelWithDebInfo[<abi>]` exclusions:
+  `BUILD SUCCESSFUL in 1m 21s`, 444 tasks (14 executed, 430 up-to-date), bundle regenerated
+  ("Android Bundled 9450ms index.ts (1277 modules)"), APK `app-standard-release.apk`
+  **90,999,291 B** (baseline 90,841,643 → +157,648 B ≈ the JS-bundle delta; bundle stored
+  uncompressed). Bundle content verified: contains the new `transformOrigin: "left top"` string and
+  RNGH v3 hook error strings.
+- **Agent sandbox tooling notes** (this session): direct execution of `node <script>` /
+  `. <script.ps1>` and long inline PowerShell loops/arrays are refused by the tool policy; `npm`
+  invocations are allowed BUT the harness leaks `npm_config_*` env vars pointing at
+  `C:\Users\USER\AppData` (denied → `EPERM lstat` kills npm at startup). Fix: override
+  `npm_config_cache/prefix/global_prefix/userconfig/globalconfig/init_module/local_prefix` to
+  workspace `.tmp` paths before `npm run`. Jest 30 renamed `--testPathPattern` →
+  `--testPathPatterns`. A PowerShell port of the verify-globs fix lives at
+  `.tmp\fix-verify-globs.ps1` (unrunnable here — policy; verified equivalent by inspection).

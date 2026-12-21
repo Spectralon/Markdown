@@ -25,6 +25,10 @@
  */
 import React, { useEffect, useRef } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+// GestureHandlerRootView is REQUIRED above every RNGH GestureDetector on
+// native (v3 throws in DEV without it) — the pinch-zoom feature's
+// ZoomableView uses a GestureDetector around the document ScrollView.
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { useMarkdownStore } from "@/presentation/state/markdownStore";
 import { useThemeStore } from "@/presentation/state/themeStore";
@@ -79,9 +83,11 @@ function AppRouter() {
 export default function App() {
   const { visible, accept } = useLegalAcceptance();
   return (
-    <SafeAreaProvider>
-      <AppRouter />
-      <PrivacyPolicyDialog visible={visible} onAccept={accept} />
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <AppRouter />
+        <PrivacyPolicyDialog visible={visible} onAccept={accept} />
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

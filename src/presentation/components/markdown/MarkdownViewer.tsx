@@ -67,6 +67,7 @@ import MarkdownImage from "./html/MarkdownImage";
 import ScrollToTopButton, {
   type ScrollToTopButtonHandle,
 } from "@/presentation/components/ScrollToTopButton";
+import ZoomableView from "@/presentation/components/ZoomableView";
 
 // Scroll offset (px) past which the floating "scroll to top" button appears.
 // Kept small so the affordance shows soon after the user leaves the top, but
@@ -1011,34 +1012,50 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
     // floats over the screen. The wrapper takes `flex: 1` so the ScrollView
     // still fills the available space exactly as before.
     <RNView style={{ flex: 1 }}>
-      <Animated.ScrollView
-        ref={scrollViewRef as React.Ref<any>}
-        testID="markdown-viewer"
-        style={{ flex: 1, backgroundColor: colors.background }}
-        contentContainerStyle={{ paddingBottom: 32 }}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        // Scroll-perf mitigation: the document renders in a NON-virtualized
-        // ScrollView; large documents (205 KB samples mount ~100 native SVG
-        // formulas + thousands of text nodes) make early scrolling laggy.
-        // `removeClippedSubviews` lets Android clip offscreen children, so
-        // only the visible region pays layout/draw cost. TRADEOFF: WebView
-        // flicker/disappear under clipping is a known Android issue — mermaid
-        // diagrams render in WebViews, so documents that MAY host one keep
-        // clipping OFF (hasMermaidFence pre-scan above). Anchor scrolling may
-        // also miss headings that were clipped when their onLayout ran.
-        removeClippedSubviews={!hasMermaidFence}
-      >
-        <Markdown
-          markdownit={md}
-          rules={customRenderRules}
-          style={markdownStyles}
-          mergeStyle={true}
-          onLinkPress={handleLinkPress}
+      {/* Pinch-zoom wrapper (pinch-zoom feature): two-finger pinch = focal
+          zoom, two-finger pan = bounded translate, double-tap = reset to
+          identity. One-finger scrolling passes through UNCHANGED (the RNGH
+          pan/pinch handlers require two pointers). The ScrollView and all
+          its scroll/anchor logic below are untouched — the wrapper only adds
+          an Animated transform layer around it. Web renders plain children
+          (RNGH web guard inside ZoomableView). */}
+      <ZoomableView>
+        <Animated.ScrollView
+          ref={scrollViewRef as React.Ref<any>}
+          testID="markdown-viewer"
+          style={{ flex: 1, backgroundColor: colors.background }}
+          contentContainerStyle={{ paddingBottom: 32 }}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          // Scroll-perf mitigation: the document renders in a NON-virtualized
+          // ScrollView; large documents (205 KB samples mount ~100 native SVG
+          // formulas + thousands of text nodes) make early scrolling laggy.
+          // `removeClippedSubviews` lets Android clip offscreen children, so
+          // only the visible region pays layout/draw cost. TRADEOFF: WebView
+          // flicker/disappear under clipping is a known Android issue — mermaid
+          // diagrams render in WebViews, so documents that MAY host one keep
+          // clipping OFF (hasMermaidFence pre-scan above). Anchor scrolling may
+          // also miss headings that were clipped when their onLayout ran.
+          //
+          // PINCH-ZOOM INTERACTION (device-test note): this ScrollView now
+          // lives inside a SCALED/TRANSLATED Animated.View (ZoomableView).
+          // Android's subtree clipping under a transformed parent has known
+          // edge cases — if clipped content disappears or mis-renders while
+          // zoomed, this prop is the first place to look (forcing
+          // `removeClippedSubviews={false}` is the known workaround).
+          removeClippedSubviews={!hasMermaidFence}
         >
-          {content}
-        </Markdown>
-      </Animated.ScrollView>
+          <Markdown
+            markdownit={md}
+            rules={customRenderRules}
+            style={markdownStyles}
+            mergeStyle={true}
+            onLinkPress={handleLinkPress}
+          >
+            {content}
+          </Markdown>
+        </Animated.ScrollView>
+      </ZoomableView>
       <ScrollToTopButton ref={scrollButtonRef} onPress={scrollToTop} />
     </RNView>
   );
