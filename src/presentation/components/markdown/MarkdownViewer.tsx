@@ -990,6 +990,21 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
     ),
   };
 
+  // Scroll-perf pre-scan (205 KB-document mitigation, see the ScrollView's
+  // `removeClippedSubviews` below): does this document contain a ```mermaid
+  // fence at all? The scan mirrors the fence rule's language check
+  // (isMermaidFence — case-insensitive, trimmed, exact) over every fence
+  // opener line (up to 3 spaces of indent, CommonMark-style). A closing
+  // fence line yields an empty info string → false, so only openers matter.
+  const hasMermaidFence = useMemo(() => {
+    const fenceOpen = /(^|\n)( {0,3})(`{3,}|~{3,})([^\n]*)/g;
+    let m: RegExpExecArray | null;
+    while ((m = fenceOpen.exec(content)) !== null) {
+      if (isMermaidFence(m[4])) return true;
+    }
+    return false;
+  }, [content]);
+
   return (
     // Wrap the ScrollView so the floating button can overlay the document at the
     // bottom-right (absolute-positioned sibling), mirroring how ThemeToggle
@@ -1003,6 +1018,16 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         contentContainerStyle={{ paddingBottom: 32 }}
         onScroll={onScroll}
         scrollEventThrottle={16}
+        // Scroll-perf mitigation: the document renders in a NON-virtualized
+        // ScrollView; large documents (205 KB samples mount ~100 native SVG
+        // formulas + thousands of text nodes) make early scrolling laggy.
+        // `removeClippedSubviews` lets Android clip offscreen children, so
+        // only the visible region pays layout/draw cost. TRADEOFF: WebView
+        // flicker/disappear under clipping is a known Android issue — mermaid
+        // diagrams render in WebViews, so documents that MAY host one keep
+        // clipping OFF (hasMermaidFence pre-scan above). Anchor scrolling may
+        // also miss headings that were clipped when their onLayout ran.
+        removeClippedSubviews={!hasMermaidFence}
       >
         <Markdown
           markdownit={md}

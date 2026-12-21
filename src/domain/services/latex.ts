@@ -415,6 +415,14 @@ export function splitBlockMath(content: string): BlockMathSegment[] | null {
  * previous sibling is `paragraph_open` and its next sibling is
  * `paragraph_close`. Headings, fences, html blocks, code blocks and table
  * cells therefore keep their content verbatim.
+ *
+ * Two matching paths, in order:
+ *  1. single-paragraph: `splitBlockMath` on the body content (`$$x$$`,
+ *     `$$\nx\n$$`, mixed text+formula paragraphs);
+ *  2. multi-paragraph look-ahead (only when path 1 finds nothing): a body
+ *     whose TRIMMED content is exactly an opener (`$$` / `\[`) merges with
+ *     the following paragraph triplets up to the matching closer — real
+ *     documents often put the delimiters on their own paragraphs.
  */
 export function createMathBlockRule(): (state: any) => void {
   return function mathBlockRule(state: any): void {
@@ -501,6 +509,66 @@ export function createMathBlockRule(): (state: any) => void {
           // e.g. a blockquote's blockquote_close — verified via AST dump.)
           i += 1;
           continue;
+        }
+
+        // MULTI-PARAGRAPH block math ("$$" alone on one paragraph, the
+        // formula on the next, "$$" alone again — the style used by real
+        // documents): splitBlockMath found no complete formula in this body.
+        // If this body is EXACTLY an opener, look ahead through the following
+        // paragraph triplets for the matching closer and merge the whole run
+        // into a single `math_block` (intermediate bodies joined with "\n").
+        // The scan is level-agnostic (works inside blockquotes/list items)
+        // and stops at the first non-triplet token, so runs crossing
+        // container boundaries (opener in a blockquote, closer outside) are
+        // never merged. Only exact openers trigger it — a paragraph merely
+        // CONTAINING "$$" never swallows later runs.
+        const trimmed = token.content.trim();
+        if (trimmed === "$$" || trimmed === "\\[") {
+          const closer = trimmed === "$$" ? "$$" : "\\]";
+          const parts: string[] = [];
+          let j = i + 2; // first candidate triplet after the opener (i-1, i, i+1)
+          let closerIdx = -1;
+          while (
+            j + 2 < tokens.length &&
+            tokens[j].type === "paragraph_open" &&
+            tokens[j + 1].type === "inline" &&
+            tokens[j + 2].type === "paragraph_close"
+          ) {
+            const body = tokens[j + 1].content;
+            if (typeof body === "string" && body.trim() === closer) {
+              closerIdx = j;
+              break;
+            }
+            parts.push(typeof body === "string" ? body : "");
+            j += 3;
+          }
+
+          if (closerIdx >= 0) {
+            const joined = parts.join("\n");
+            // An empty (whitespace-only) run = empty formula = "not math",
+            // consistent with splitBlockMath — leave it literal.
+            if (joined.trim() !== "") {
+              changed = true;
+              // The opener's paragraph_open (i-1) was pushed into `out`
+              // during the previous iteration — drop it: the whole run is
+              // replaced.
+              out.pop();
+              const mathToken = new state.Token("math_block", "", 0);
+              mathToken.content = joined;
+              // block=true keeps react-native-markdown-display's
+              // groupTextTokens from wrapping the token in a `textgroup`
+              // <Text> (see the note in the split path above).
+              mathToken.block = true;
+              mathToken.level = tokens[i - 1].level;
+              out.push(mathToken);
+              // Consume through the closer triplet; the loop's i++ lands on
+              // the token AFTER it.
+              i = closerIdx + 2;
+              continue;
+            }
+          }
+          // No closer (or empty content): leave every paragraph untouched
+          // and fall through to the normal out.push below.
         }
       }
 

@@ -109,7 +109,37 @@
   ids are additionally unique app-wide (shared document instance counter MJX-N).
 - mathjax-full TeX+SVG require graph = 228 CJS files / 2.22 MB unminified, ALL relative static
   requires (zero bare/dynamic — Metro-safe); largest file = output/svg/fonts/tex/normal.js (621 KB
-  glyph-path metrics). Measured release-bundle delta: 8,716,824 → 10,319,600 bytes = **+1.53 MiB**
-  (Metro: "Android Bundled 5451ms index.ts (1135 modules)").
+  glyph-path metrics). Measured release-bundle delta (final): 8,716,824 → 10,321,016 bytes =
+  **+1.53 MiB** (Metro: "Android Bundled … index.ts (1135 modules)"); APK 89,237,451 →
+  90,841,643 bytes (the bundle is stored uncompressed, so the APK delta equals the bundle delta
+  plus the multi-paragraph/perf-fix bytes).
 - Sandbox jest: `npm run test:unit` fails with `spawn EPERM` (jest-worker child-process spawn is
   blocked in the agent sandbox); run `npm run test:unit -- --runInBand` instead (same config/tests).
+- **Multi-paragraph block delimiters** (found via a real 205 KB document — the thermogasdynamics
+  chapter sample): authors often put the delimiters on their OWN paragraphs
+  (`$$` / formula / `$$` as three paragraphs). markdown-it emits three paragraph triplets, so the
+  original single-paragraph `splitBlockMath` matched nothing and all three rendered as literal
+  text. Fix (pure domain, `createMathBlockRule`): when a paragraph body's TRIMMED content is
+  exactly an opener (`$$` / `\[`) and `splitBlockMath` returns null, look ahead through the
+  following paragraph triplets for the matching closer and merge the run into one `math_block`
+  (intermediate bodies joined with `"\n"`). Guards: only EXACT openers trigger the look-ahead (a
+  paragraph merely containing `$$` never swallows later runs); the scan stops at the first
+  non-triplet token, so runs crossing container boundaries (opener in a blockquote, closer
+  outside) are never merged — the scan itself is level-agnostic and works inside blockquotes/list
+  items; whitespace-only runs (`$$` directly followed by `$$`) stay literal (empty formula = not
+  math). Verified on the real sample: 5 `math_block`s in the multi-paragraph region (lines 18-62),
+  9 in the single-line region (lines 165-200, regression-safe).
+- **`removeClippedSubviews` tradeoff** (scroll-perf on large docs): the app renders the whole
+  document in a NON-virtualized Animated.ScrollView; a 205 KB doc (with ~100 native SvgXml
+  formulas after the delimiter fix) made early scrolling laggy. Mitigation:
+  `removeClippedSubviews={!hasMermaidFence}` on the markdown ScrollView — a content pre-scan
+  (fence-opener regex + `isMermaidFence`, mirroring the fence rule's language check) disables
+  clipping when the document MAY host a mermaid WebView, because WebView flicker/disappear under
+  clipping is a known Android issue. Side effect to remember: anchor scrolling may miss headings
+  that were clipped when their `onLayout` ran.
+- **Staggered formula mount** (scroll-perf): ~100 formulas × native SvgXml view creation in one
+  mount pass janks first paint and early scrolling. `LatexFormula` now mounts the SvgXml AFTER
+  first paint in chunks (setTimeout `(index % 8) * 16` ms), showing a lightweight truncated-mono
+  placeholder (same wrapper testID) until then; the `useMemo` result keyed on (latex, displayMode)
+  is reused, so the engine never runs twice per formula. Deliberately NOT scroll-position-gated:
+  a setState per scroll event would re-render the whole tree — worse than the burst.

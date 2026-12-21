@@ -219,6 +219,112 @@ describe("math_block rule", () => {
 });
 
 // ---------------------------------------------------------------------------
+// math_block rule — MULTI-PARAGRAPH delimiters: "$$" on its own paragraph,
+// the formula in the middle paragraph(s), "$$" on its own paragraph again
+// (the style used by real documents, e.g. the 205 KB thermogasdynamics
+// chapter sample). markdown-it emits three paragraph triplets for it, so the
+// block rule needs a look-ahead merge across triplets.
+// ---------------------------------------------------------------------------
+
+describe("math_block rule (multi-paragraph delimiters)", () => {
+  it("opener-only + formula + closer-only paragraphs merge into one math_block", () => {
+    const src = "before\n\n$$\n\ntext\n\n$$\n\nafter";
+    expect(topLevelTypes(src)).toEqual([
+      "paragraph_open",
+      "inline",
+      "paragraph_close",
+      "math_block",
+      "paragraph_open",
+      "inline",
+      "paragraph_close",
+    ]);
+    const tokens = md.parse(src, {});
+    const math = tokens.find((t) => t.type === "math_block");
+    expect(math.content).toBe("text");
+    expect(math.block).toBe(true);
+    expect(tokens[1].content).toBe("before");
+    expect(tokens[5].content).toBe("after");
+  });
+
+  it("\\[…\\] delimiters on separate paragraphs merge too", () => {
+    const src = "\\[\n\nx^2 + y^2\n\n\\]";
+    expect(topLevelTypes(src)).toEqual(["math_block"]);
+    const [token] = md.parse(src, {});
+    expect(token.content).toBe("x^2 + y^2");
+  });
+
+  it("joins MULTIPLE intermediate paragraphs with newlines", () => {
+    const src = "$$\n\na\n\nb\n\nc\n\n$$";
+    expect(topLevelTypes(src)).toEqual(["math_block"]);
+    const [token] = md.parse(src, {});
+    expect(token.content).toBe("a\nb\nc");
+  });
+
+  it("opener-only paragraph with NO closer leaves everything untouched", () => {
+    const src = "$$\n\ntext\n\nmore";
+    expect(topLevelTypes(src)).not.toContain("math_block");
+    const bodies = md
+      .parse(src, {})
+      .filter((t) => t.type === "inline")
+      .map((t) => t.content);
+    expect(bodies).toEqual(["$$", "text", "more"]);
+  });
+
+  it("mismatched delimiters ($$ opener, \\] closer) stay untouched", () => {
+    const src = "$$\n\ntext\n\n\\]";
+    expect(topLevelTypes(src)).not.toContain("math_block");
+    const bodies = md
+      .parse(src, {})
+      .filter((t) => t.type === "inline")
+      .map((t) => t.content);
+    expect(bodies).toEqual(["$$", "text", "\\]"]);
+  });
+
+  it("merges inside a blockquote (level-agnostic triplet scan)", () => {
+    const src = "> $$\n>\n> x\n>\n> $$";
+    expect(topLevelTypes(src)).toEqual([
+      "blockquote_open",
+      "math_block",
+      "blockquote_close",
+    ]);
+    const math = md.parse(src, {}).find((t) => t.type === "math_block");
+    expect(math.content).toBe("x");
+  });
+
+  it("only EXACT openers trigger the look-ahead (a paragraph merely containing $$ does not swallow later $$ runs)", () => {
+    const src = "a $$ b\n\n$$\n\nc\n\n$$";
+    expect(topLevelTypes(src)).toEqual([
+      "paragraph_open",
+      "inline",
+      "paragraph_close",
+      "math_block",
+    ]);
+    const tokens = md.parse(src, {});
+    expect(tokens[1].content).toBe("a $$ b");
+    expect(tokens[3].content).toBe("c");
+  });
+
+  it("an empty run ($$ paragraph directly followed by $$ paragraph) stays literal", () => {
+    // Whitespace-only joined content = empty formula = "not math"
+    // (consistent with splitBlockMath's empty-formula rule).
+    const src = "$$\n\n$$";
+    expect(topLevelTypes(src)).toEqual([
+      "paragraph_open",
+      "inline",
+      "paragraph_close",
+      "paragraph_open",
+      "inline",
+      "paragraph_close",
+    ]);
+  });
+
+  it("a non-paragraph token between opener and closer stops the scan", () => {
+    const src = "$$\n\n# Title\n\n$$";
+    expect(topLevelTypes(src)).not.toContain("math_block");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // INLINE rule (inline ruler)
 // ---------------------------------------------------------------------------
 

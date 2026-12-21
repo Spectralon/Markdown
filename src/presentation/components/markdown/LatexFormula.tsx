@@ -33,7 +33,7 @@
  *  - `latex-error-<index>`  on the error-fallback View (mirrors
  *    `mermaid-error-<index>`)
  */
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
@@ -64,10 +64,26 @@ function LatexFormula({
 
   // Engine call memoized per (latex, displayMode): theme changes only update
   // the `color` prop (currentColor resolves natively — no re-render needed).
+  // The staggered mount below REUSES this cached result — the engine never
+  // runs twice per formula.
   const result = useMemo(
     () => renderLatexSvg(latex, displayMode),
     [latex, displayMode],
   );
+
+  // STAGGERED MOUNT (scroll-perf mitigation for large documents): a 205 KB
+  // sample mounts ~100 formulas; creating ~100 native SvgXml views in one
+  // mount pass makes first paint and early scrolling laggy. The heavy part
+  // (SvgXml native view) mounts AFTER first paint, in chunks of 8 formulas
+  // 16 ms apart, converting one big mathjax+SVG burst into progressive
+  // chunks. First paint shows a lightweight mono placeholder instead.
+  // (Deliberately NOT scroll-position-gated: a setState per scroll event
+  // would re-render the whole tree — worse than the burst.)
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setMounted(true), (index % 8) * 16);
+    return () => clearTimeout(t);
+  }, [index]);
 
   const size =
     "svg" in result
@@ -101,6 +117,23 @@ function LatexFormula({
   const wrapperId = displayMode
     ? `latex-block-${index}`
     : `latex-inline-${index}`;
+
+  // Pre-mount placeholder (staggered mount — see the effect above): a
+  // lightweight mono Text of the truncated raw source, replaced by the
+  // SvgXml once this formula's chunk mounts. Same wrapper testID in both
+  // states so e2e queries stay stable across the swap.
+  if (!mounted) {
+    return (
+      <View
+        testID={wrapperId}
+        style={displayMode ? styles.blockWrapper : undefined}
+      >
+        <Text style={[styles.code, { color }]} numberOfLines={1}>
+          {latex.length > 48 ? latex.slice(0, 48) + "…" : latex}
+        </Text>
+      </View>
+    );
+  }
 
   if (displayMode) {
     return (
