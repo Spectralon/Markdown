@@ -68,7 +68,6 @@ import {
   replaceEmojiShortcodes,
   splitMarkdownSegments,
   buildHeadingSegmentMap,
-  scrollRestoreOffset,
   type DetailsToken,
 } from "@/domain";
 
@@ -275,37 +274,26 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   // the window shows BLANK until the user scrolls. Track the live offset and
   // content height; on a viewport WIDTH change stash the relative ratio, then
   // re-apply it against the re-laid-out content height (scrollRestoreOffset).
-  const lastOffsetRef = useRef(0);
-  const lastContentHeightRef = useRef(0);
   const lastViewportWidthRef = useRef(Dimensions.get("window").width);
-  const pendingRestoreRatioRef = useRef<number | null>(null);
 
+  // ROTATION BEHAVIOUR (device-reported oscillation/teleport/spin-loop, fixed
+  // 2026-12-23): on a viewport WIDTH change the list resets to the TOP.
+  // Why deterministic and why top: with dynamic item heights and no
+  // `getItemLayout`, VirtualizedList cannot map the old pixel offset (nor a
+  // segment index against a half-unfolded list) onto re-laid-out content —
+  // every position-preservation scheme we tried (pixel ratio, debounced
+  // index anchor, two-pass index anchor) kept landing in the wrong place
+  // while the deep formula-dense regions kept re-virtualizing for seconds.
+  // The top region is the cold-mount state, empirically stable; resetting
+  // there ends the loop with certainty. Losing the reading position on
+  // rotation is the accepted trade (documented in README).
   useEffect(() => {
     const sub = Dimensions.addEventListener("change", ({ window }) => {
       if (Math.abs(window.width - lastViewportWidthRef.current) <= 1) return;
       lastViewportWidthRef.current = window.width;
-      if (lastContentHeightRef.current > 0) {
-        pendingRestoreRatioRef.current = Math.min(
-          1,
-          Math.max(0, lastOffsetRef.current / lastContentHeightRef.current),
-        );
-      }
+      flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
     });
     return () => sub.remove();
-  }, []);
-
-  const handleContentSizeChange = useCallback((_w: number, h: number) => {
-    const oldH = lastContentHeightRef.current;
-    lastContentHeightRef.current = h;
-    const ratio = pendingRestoreRatioRef.current;
-    pendingRestoreRatioRef.current = null;
-    if (ratio === null || oldH <= 0 || h <= 0) return;
-    const target = scrollRestoreOffset(ratio * oldH, oldH, h);
-    // One frame later — the new layout must be committed before forcing the
-    // offset, otherwise the list re-clamps against the stale geometry.
-    requestAnimationFrame(() => {
-      flatListRef.current?.scrollToOffset({ offset: target, animated: false });
-    });
   }, []);
 
   // In-document anchor links (`#slug`) scroll the FlatList to the heading's
@@ -397,7 +385,6 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
           useNativeDriver: Platform.OS !== "web",
           listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
             const y = e.nativeEvent.contentOffset.y;
-            lastOffsetRef.current = y;
             const past = y > SCROLL_TO_TOP_THRESHOLD;
             if (past !== wasPastThresholdRef.current) {
               wasPastThresholdRef.current = past;
@@ -496,7 +483,6 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
           // mitigation is removed (windowing supersedes it — see report.md).
           removeClippedSubviews={false}
           onScrollToIndexFailed={handleScrollToIndexFailed}
-          onContentSizeChange={handleContentSizeChange}
         />
       </ZoomableView>
       <ScrollToTopButton ref={scrollButtonRef} onPress={scrollToTop} />

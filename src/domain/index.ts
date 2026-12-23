@@ -73,9 +73,6 @@ export {
 } from "./services/zoom";
 export type { ZoomTransform, ZoomPoint } from "./services/zoom";
 
-// Scroll-position preservation across viewport dimension changes (rotation).
-export { scrollRestoreOffset } from "./services/scrollRestore";
-
 // Raw/inline HTML rendering helpers (ARCHITECTURE.md §11.5) — pure, React-free.
 export {
   parseHtmlToNodes,

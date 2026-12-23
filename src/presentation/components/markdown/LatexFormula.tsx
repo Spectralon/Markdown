@@ -46,6 +46,16 @@ import { computeFormulaSize, renderLatexSvg } from "@/domain";
 import { useTheme } from "@/presentation/hooks/useTheme";
 import { renderLoadRegistry } from "./renderLoadRegistry";
 
+/**
+ * Last measured markdown column width (px), shared across ALL LatexFormula
+ * instances and surviving unmount/remount (FlatList windowing evicts segments;
+ * on rotation every formula remounts). See the sticky-width note in the
+ * component: without it a remount re-rendered formulas at their natural height
+ * and the content height oscillated (teleport loop). Module scope is safe: the
+ * column width is identical for every formula in the document.
+ */
+let lastColumnWidth: number | undefined = undefined;
+
 interface LatexFormulaProps {
   /** Raw LaTeX source (delimiters stripped by the markdown-it rules). */
   latex: string;
@@ -99,9 +109,21 @@ function LatexFormula({
   // frame later (a brief one-frame overshoot for wide formulas, imperceptible
   // behind the staggered-mount placeholder). Inline mode never fits: an inline
   // formula shares its line with text, so only the height cap applies.
-  const [availWidth, setAvailWidth] = useState<number | undefined>(undefined);
+  //
+  // STICKY ACROSS REMOUNTS (rotation-oscillation fix, 2026-12-23): the value
+  // starts from the module-level last-measured column width, not undefined.
+  // Otherwise every FlatList window eviction → remount reset the fit width to
+  // undefined → the formula re-rendered at its NATURAL height (a second height
+  // regime) → the content height swung → the window re-virtualized → another
+  // remount: a self-sustaining oscillation (document teleporting up/down,
+  // spinner never settling) after a rotation. With the sticky width a remount
+  // lands in the SAME height regime, so the loop cannot start.
+  const [availWidth, setAvailWidth] = useState<number | undefined>(
+    lastColumnWidth,
+  );
   const handleBlockLayout = (e: { nativeEvent: { layout: { width: number } } }) => {
     const w = e.nativeEvent.layout.width;
+    lastColumnWidth = w;
     setAvailWidth((prev) => (prev !== undefined && Math.abs(prev - w) < 0.5 ? prev : w));
   };
 
@@ -168,9 +190,24 @@ function LatexFormula({
         style={displayMode ? styles.blockWrapper : undefined}
         onLayout={handleBlockLayout}
       >
-        <Text style={[styles.code, { color }]} numberOfLines={1}>
-          {latex.length > 48 ? latex.slice(0, 48) + "…" : latex}
-        </Text>
+        {/* HEIGHT RESERVATION (rotation-oscillation fix, 2026-12-23): reserve
+            the formula's FINAL computed height so the placeholder→SVG swap
+            does NOT change the layout height. Without it, every staggered
+            mount changed the content height, re-virtualizing the FlatList
+            window and unmounting/remounting boundary segments — whose formulas
+            then changed the height again: a self-sustaining loop (document
+            teleporting up/down, spinner never settling after a rotation). */}
+        <View
+          style={{
+            height: size.height,
+            overflow: "hidden",
+            justifyContent: "center",
+          }}
+        >
+          <Text style={[styles.code, { color }]} numberOfLines={1}>
+            {latex.length > 48 ? latex.slice(0, 48) + "…" : latex}
+          </Text>
+        </View>
       </View>
     );
   }

@@ -134,6 +134,32 @@
   `onContentSizeChange` against the new height. The intermittent rotation CRASH could not be
   reproduced on the emulator (4 rotations, clean logcat) — if the user hits it again, capture
   `adb logcat -b crash` around the rotation.
+- **Follow-up (same day): the ratio restore was the wrong tool — replaced by an INDEX anchor.**
+  Trace (`console.log` in the Dimensions listener / `onContentSizeChange`, since removed) showed
+  two distinct faults after rotation: (1) content height oscillated ±50% (7764↔17395 px) while
+  the offset was dragged down — a self-sustaining loop because every FlatList window eviction →
+  LatexFormula remount reset its measured column width to `undefined` → the formula re-rendered at
+  its NATURAL height (a second height regime) → height swing → re-virtualization → remount. Fix:
+  module-level sticky column width in LatexFormula (a remount lands in the same height regime) +
+  the pre-mount placeholder reserves the formula's FINAL height so the staggered placeholder→SVG
+  swap no longer changes layout height. (2) VirtualizedList WITHOUT `getItemLayout` cannot map the
+  old pixel offset onto re-laid-out content and RESETS to the top on rotation — any pixel-ratio
+  restore then sees offset 0 and no-ops (position lost). Fix: `onViewableItemsChanged` records the
+  first viewable segment index; on a width change it is stashed and re-applied via `scrollToIndex`
+  after a 450 ms height-settle debounce (cancelled by user scroll). `scrollRestore.ts` was deleted
+  as superseded. Verified on the emulator: three screenshots 1/4/9 s after rotation are
+  byte-identical (static), position preserved.
+- **Final rotation decision (same day): deterministic reset to TOP.** Even with the sticky column
+  width + reserved placeholder heights, the deep formula-dense regions kept re-virtualizing for
+  seconds after rotation (five 1-second-apart screenshots after a landscape rotation were all
+  different regions), and every position-preservation scheme (pixel ratio; debounced index
+  anchor; two-pass index anchor) landed in the wrong place mid-churn. The top region is the
+  cold-mount state and is empirically byte-stable, so on a viewport WIDTH change the FlatList
+  simply `scrollToOffset(0)`. Position loss on rotation is the accepted, documented trade
+  (README). The viewability-based anchor was removed entirely (its `viewabilityConfig` had also
+  tripped the RN invariant "Must set exactly one of itemVisiblePercentThreshold or
+  viewAreaCoveragePercentThreshold" when given a made-up key — a JS exception that crashes
+  release builds).
 - **KaTeX has NO SVG output** (LaTeX feature, established 2026-12-21): katex's `output` option only
   accepts `"html" | "mathml" | "htmlAndMathml"` (its own type defs + katex.org/docs/options.html);
   `output:'svg'` silently falls back to HTML (verified by runtime probe on 0.19.1). KaTeX's internal
