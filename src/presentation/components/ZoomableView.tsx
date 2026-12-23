@@ -73,13 +73,11 @@
  * this stack — the wrapper is guarded with `Platform.OS !== "web"` and renders
  * plain children on web (no zoom gestures). Noted in README limitations.
  *
- * CLIPPING INTERACTION (device-test note): the markdown ScrollView uses
- * `removeClippedSubviews` (scroll-perf mitigation, see MarkdownViewer).
- * Android clipping of subtrees under a SCALED/TRANSLATED parent has known
- * edge cases (clipped children can disappear or mis-render while zoomed).
- * If clipping glitches appear during zoom, the first place to look is
- * MarkdownViewer's `removeClippedSubviews={!hasMermaidFence}` prop — forcing
- * it off while zoomed (or permanently) is the known workaround.
+ * CLIPPING INTERACTION: with the virtualized FlatList viewer, the document
+ * list runs `removeClippedSubviews={false}` explicitly (windowing unmounts
+ * off-window items; Android subtree clipping under a SCALED/TRANSLATED parent
+ * had known edge cases — see report.md). No clipping workaround is needed
+ * inside this wrapper anymore.
  */
 import React, { useCallback, useRef, useState } from "react";
 import { Animated, LayoutChangeEvent, Platform } from "react-native";
@@ -118,7 +116,7 @@ interface ZoomableViewProps {
   /**
    * Called ONLY at zoomed-state transitions (never per frame): true when the
    * canvas becomes zoomed, false when it returns to identity (including the
-   * double-tap reset). MarkdownViewer uses it to toggle the ScrollView's
+   * double-tap reset). MarkdownViewer uses it to toggle the FlatList's
    * `scrollEnabled`.
    */
   onZoomedChange?: (zoomed: boolean) => void;

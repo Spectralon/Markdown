@@ -18,6 +18,12 @@ export { slugify } from "./value-objects/HeadingSlug";
 // Services
 export { extractText } from "./services/markdownAst";
 export type { MarkdownAstNode } from "./services/markdownAst";
+// Virtualized-rendering segment splitter (pure domain — see the service
+// header for the split rules + limitations).
+export {
+  splitMarkdownSegments,
+  buildHeadingSegmentMap,
+} from "./services/markdownSegments";
 export { replaceEmojiShortcodes, EMOJI_SHORTCODES } from "./services/emoji";
 export {
   isMermaidFence,

@@ -13,6 +13,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - [LaTeX Formulas](#latex-formulas)
 - [HTML Rendering](#html-rendering)
 - [Emoji Shortcodes](#emoji-shortcodes)
+- [Virtualized Rendering](#virtualized-rendering)
 - [Pinch Zoom](#pinch-zoom)
 - [Dependencies](#dependencies)
 - [System Requirements](#system-requirements)
@@ -49,8 +50,9 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - LaTeX math formula rendering: block math `$$…$$` / `\[…\]` renders as centered, horizontally scrollable native SVG vectors; inline math `$…$` / `\(…\)` flows inline with text in wrapping paragraphs, headings and list items — fully offline via the bundled `mathjax-full` engine (TeX input → SVG output, no font files), theme-aware (light/dark), with graceful fallback to the raw LaTeX source + error message on parse failure
 - Native raw/inline HTML rendering: GitHub-style HTML in markdown (e.g. `<p align>`, `<br>`, `<b>/<i>/<code>/<sub>/<sup>/<span>`, `<a href>`, `<img>`, `<h1..h6>`, lists, `<details>`/`<summary>` collapsibles, and inline `<svg>`) is parsed, sanitized, and mapped to real React Native components (theme-aware) instead of showing as literal tags — so patterns like `### Flowchart [ <a>docs</a> - <a>live editor</a> ]` render with working tappable anchors. Images and badges load reliably (SVG via `react-native-svg`, raster with a visible error placeholder instead of an endless spinner), shields.io/GitHub badges are tappable, and `<details>`/`<summary>` is a real collapsible with the summary acting as the clickable header
 - GitHub-style `:emoji:` shortcodes (e.g. `:trophy:` → 🏆, `:rocket:` → 🚀) are replaced with their Unicode emoji in rendered text, while code blocks and URLs are left untouched
+- **Virtualized document rendering**: the document is split into top-level segments by a pure domain splitter (CommonMark structures — fences, lists, blockquotes, `<details>`, tables, setext headings, multi-paragraph `$$` math runs — are never cut) and rendered as a memoized `FlatList`, so only the window around the viewport is mounted; large documents (200 KB+ samples with ~200 native SVG formulas) scroll smoothly instead of mounting the whole tree up front
 - Two-finger pinch zoom on the document: pinch = focal zoom around the pinch centroid (scale clamped to 1–4×, the zoomed canvas always covers the viewport horizontally — no edge escape), two-finger pan while not zoomed / one-finger pan while zoomed = move the canvas (bounded; document scrolling off while zoomed, untouched at identity), double-tap = animate back to identity
-- Formula loading indicator: while a heavy document's staggered LaTeX formula mounts are still pending, a small top-left spinner (never blocks gestures) shows and disappears when everything is loaded
+- Render loading indicator (reacts to virtualization): a small top-left spinner (never blocks gestures) shows while ANY render unit is pending — newly mounted FlatList segments (until mounted AND laid out), staggered LaTeX formula mounts, and mermaid WebViews (until loaded) — and disappears when everything settles; scrolling into new regions flashes it on/off as new parts mount and settle
 - In-document anchor links: tapping a Table-of-Contents link such as `[Features](#features)` scrolls the view to the matching heading (GitHub-style slugs); external `http(s)`/`mailto` links still open in the browser
 - Dark/Light/Auto theme mode with persistent preferences via AsyncStorage
 - Responsive layout that adapts to different screen sizes and orientations
@@ -108,7 +110,7 @@ Markdown/
 │   ├── domain/                      # Pure business logic (no React/RN/Expo imports)
 │   │   ├── entities/                # MarkdownDocument, OpenFileRequest
 │   │   ├── value-objects/           # ThemeMode (+ nextMode), HeadingSlug (slugify)
-│   │   ├── services/                # themeResolution, markdownAst (extractText), mermaid (+ mermaid.test.ts), latex (+ latex.test.ts)
+│   │   ├── services/                # themeResolution, markdownAst (extractText), mermaid (+ mermaid.test.ts), latex (+ latex.test.ts), markdownSegments (virtualized-rendering splitter + heading anchor map, + markdownSegments.test.ts)
 │   │   │   ├── html/                # parseHtmlToNodes, sanitize, attr/href/src/svg/isSvgUrl/githubRawUrl helpers (+ *.test.ts)
 │   │   │   ├── emoji.ts             # :shortcode: → Unicode emoji (replaceEmojiShortcodes) (+ emoji.test.ts)
 │   │   │   ├── latex.ts             # LaTeX math: markdown-it block/inline rules + mathjax-full TeX→SVG rendering (+ latex.test.ts)
@@ -122,7 +124,7 @@ Markdown/
 │   │
 │   ├── presentation/                # UI layer
 │   │   ├── screens/                 # ViewerScreen, ErrorScreen, PickerScreen
-│   │   ├── components/              # ThemeToggle, LoadingScreen, ZoomableView (pinch-zoom wrapper), markdown/ (MarkdownViewer, MermaidDiagram, LatexFormula, formulaLoadRegistry (+ .test.ts), mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
+│   │   ├── components/              # ThemeToggle, LoadingScreen, ZoomableView (pinch-zoom wrapper), markdown/ (MarkdownViewer (FlatList virtualized viewer), MarkdownSegment (one memoized segment = one FlatList item), segmentRenderRules (per-segment render-rule factory), MermaidDiagram, LatexFormula, renderLoadRegistry (+ .test.ts), mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
 │   │   ├── hooks/                   # useTheme, useFileIntents, useBackToPickerHandler, usePickFile
 │   │   ├── state/                   # Zustand stores: markdownStore, themeStore (delegate I/O to use-cases)
 │   │   └── theme/                   # palettes.ts (dark/light color schemes)
@@ -170,11 +172,11 @@ Markdown/
         └── custom-test-environment.js   # Test environment wrapper
 ```
 
-> **Note**: Unit tests are co-located with the code they cover as `*.test.ts` files under `src/` (currently in `src/domain/`).
+> **Note**: Unit tests are co-located with the code they cover as `*.test.ts` files under `src/` (in `src/domain/` plus the pure presentation-level `renderLoadRegistry`).
 
 ## Mermaid Diagrams
 
-Fenced ` ```mermaid ` code blocks render as live diagrams instead of plain syntax-highlighted code; every other language still goes through Prism as before. Fence interception lives in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx), and each mermaid block renders in its own WebView via [`MermaidDiagram.tsx`](src/presentation/components/markdown/MermaidDiagram.tsx) (testIDs `mermaid-diagram-<index>`, error fallback `mermaid-error-<index>`).
+Fenced ` ```mermaid ` code blocks render as live diagrams instead of plain syntax-highlighted code; every other language still goes through Prism as before. Fence interception lives in the per-segment rule factory [`segmentRenderRules.tsx`](src/presentation/components/markdown/segmentRenderRules.tsx) (`fenceRule`), and each mermaid block renders in its own WebView via [`MermaidDiagram.tsx`](src/presentation/components/markdown/MermaidDiagram.tsx) (testIDs `mermaid-diagram-<index>`, error fallback `mermaid-error-<index>`; `<index>` is LOCAL to the segment — see [Virtualized Rendering](#virtualized-rendering)). Off-window segments unmount, so a diagram scrolled far out of the window reloads its WebView when it scrolls back in (accepted tradeoff, limitations above).
 
 The pure, platform-free helpers — `isMermaidFence`, `getMermaidTheme` (maps the resolved app theme → mermaid's `dark`/`default`), and `buildMermaidHtml` (escaped HTML, injection-safe) — live in [`mermaid.ts`](src/domain/services/mermaid.ts) and are unit-tested in [`mermaid.test.ts`](src/domain/services/mermaid.test.ts). Parse errors don't crash: the block falls back to the raw code plus the error message.
 
@@ -203,7 +205,7 @@ LaTeX math renders as **native SVG vectors** — no WebView, no font files, full
 
 **Errors never crash**: TeX parse failures (e.g. `\frac{1}`) come back as a short message (MathJax marks them with `data-mjx-error`) and render a mermaid-style fallback — the raw LaTeX source in code-styled `Text` plus the error message (testID `latex-error-<index>`).
 
-**testIDs** (additive): `latex-block-<index>` (block wrapper), `latex-inline-<index>` (inline wrapper), `latex-error-<index>` (error fallback), indices from a per-render counter mirroring the mermaid one.
+**testIDs** (additive): `latex-block-<index>` (block wrapper), `latex-inline-<index>` (inline wrapper), `latex-error-<index>` (error fallback), indices from a per-SEGMENT counter mirroring the mermaid one (see [Virtualized Rendering](#virtualized-rendering)).
 
 **Limitations** (verified against the renderer's token pipeline):
 
@@ -218,7 +220,7 @@ LaTeX math renders as **native SVG vectors** — no WebView, no font files, full
 
 Raw and inline HTML inside Markdown is rendered **natively** — parsed, sanitized, and mapped to real React Native components — rather than handed to a generic WebView. This makes GitHub-style HTML render properly (theme-aware) instead of leaking literal tags into the text.
 
-[`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) passes a memoized `MarkdownIt({ typographer, linkify, html: true })`, adds `html_block` + `html_inline` rules, and applies a `textgroup` fragment-rejoin that reconstructs inline tags split across tokens. The HTML is parsed by [`htmlparser2`](https://github.com/fb55/htmlparser2) into a serializable node tree (pure helper [`parseHtmlToNodes`](src/domain/services/html/htmlNodes.ts)), sanitized against an allow-list ([`htmlSanitize.ts`](src/domain/services/html/htmlSanitize.ts)), then walked by [`HtmlRenderer.tsx`](src/presentation/components/markdown/html/HtmlRenderer.tsx) which maps each node to a native component.
+[`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) builds a memoized `MarkdownIt({ typographer, linkify, html: true })` (shared by every segment); the per-segment rule factory [`segmentRenderRules.tsx`](src/presentation/components/markdown/segmentRenderRules.tsx) adds the `html_block` + `html_inline` rules and applies the `textgroup` fragment-rejoin that reconstructs inline tags split across tokens. The HTML is parsed by [`htmlparser2`](https://github.com/fb55/htmlparser2) into a serializable node tree (pure helper [`parseHtmlToNodes`](src/domain/services/html/htmlNodes.ts)), sanitized against an allow-list ([`htmlSanitize.ts`](src/domain/services/html/htmlSanitize.ts)), then walked by [`HtmlRenderer.tsx`](src/presentation/components/markdown/html/HtmlRenderer.tsx) which maps each node to a native component.
 
 | Tag                                                                  | Renders as                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -229,7 +231,7 @@ Raw and inline HTML inside Markdown is rendered **natively** — parsed, sanitiz
 | `<img>`                                                              | Loads via the shared [`MarkdownImage.tsx`](src/presentation/components/markdown/html/MarkdownImage.tsx) (through [`HtmlImage.tsx`](src/presentation/components/markdown/html/HtmlImage.tsx)): SVG URLs via `SvgUri`, raster with a loading→loaded→error state machine + visible error placeholder, GitHub `/blob/` rewritten to raw, nested `<a><img>` badges tappable; relative/unresolvable `src` → `alt` (`markdown-html-image-<index>`) |
 | `<details>`/`<summary>`                                              | Tap-to-expand collapsible via [`Collapsible.tsx`](src/presentation/components/markdown/html/Collapsible.tsx); `<summary>` is the always-visible clickable header (GitHub semantics) with a rotating caret, honoring `open` (`markdown-details-<index>`, `markdown-summary-<index>`)                                                                                                                                                         |
 | `<svg>` (inline)                                                     | Rendered by [`HtmlSvg.tsx`](src/presentation/components/markdown/html/HtmlSvg.tsx) via `react-native-svg` `SvgXml`, with a WebView fallback for complex SVG (`markdown-svg-<index>`)                                                                                                                                                                                                                                                        |
-| `<h1>`–`<h6>`                                                        | Headings registered for anchor-scroll                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `<h1>`–`<h6>`                                                        | Single-line HTML headings are mapped to their segment by the static anchor scan (anchor-scroll via `scrollToIndex`; multi-line html headings are not mapped — see Virtualized Rendering limitations)                                                                                                                                                                                                                                                                                                                                                                                                       |
 | lists                                                                | Native list rendering                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 **Security**: the sanitizer is an allow-list — it blocks `script`/`style`/`iframe`/`object`/`embed`/`form` (and more), strips all `on*` event handlers, and rejects `javascript:`/`file:`/`data:`/`vbscript:` URLs. This is unit-tested with a `</script>` + `javascript:` regression in [`htmlSanitize.test.ts`](src/domain/services/html/htmlSanitize.test.ts).
@@ -244,14 +246,38 @@ GitHub-style `:emoji:` shortcodes are replaced with their Unicode emoji in rende
 
 It is wired into [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) as a markdown-it **core ruler** that only mutates `text` tokens, so fenced/inline code and URLs are guaranteed untouched (the HTML path threads an `inCode` flag for the same guarantee).
 
+## Virtualized Rendering
+
+Large documents (a 205 KB chapter sample: 1,434 lines, ~213 block-math formulas) used to mount their ENTIRE view tree in one non-virtualized `Animated.ScrollView` — first paint and early scrolling janked. The viewer is now **virtualized**:
+
+**How it works** — two pure-domain pieces ([`markdownSegments.ts`](src/domain/services/markdownSegments.ts), unit-tested with 53 cases + a real-document sanity check) and one presentation piece:
+
+1. `splitMarkdownSegments(content)` splits the document into top-level **segments** WITHOUT breaking CommonMark structures. Split points are blank lines, EXCEPT inside: fenced code blocks (blank lines are content; closing fence = same char, ≥ opener length, no info string), lists (a blank line followed by a list marker or ≥2-space-indented content keeps LOOSE lists in ONE segment; a list ends at a blank line followed by non-list non-indented content), blockquotes (blank `>` lines included; a truly blank line keeps the quote only when the next non-blank line starts with `>` again), unbalanced `<details>` HTML runs (kept WHOLE until `</details>` — required for the `details_reassoc` core rule, which re-associates blank-line-split siblings within one parse), tables (never contain blank lines), setext headings (the underline is never separated from its text), and **multi-paragraph block-math runs** (`$$` / formula / `$$` as separate blank-line-separated paragraphs — the style real documents use — stay in ONE segment so `createMathBlockRule`'s look-ahead merge keeps producing `math_block` tokens; verified: a 205 KB sample re-parses to an identical token stream before/after splitting, 3,915 tokens, 213 math blocks). Rejoining segments with `"\n\n"` re-parses to an equivalent token stream (markdown-it equality tests). CRLF input is normalized to `\n` up front (documented behavior).
+2. [`MarkdownSegment.tsx`](src/presentation/components/markdown/MarkdownSegment.tsx) (`React.memo`) renders ONE segment through `react-native-markdown-display` with the shared markdown-it instance and the shared per-theme rule factory [`segmentRenderRules.tsx`](src/presentation/components/markdown/segmentRenderRules.tsx) — every render rule from the legacy whole-document viewer (fence/mermaid/prism, math rows, `<details>`, HTML, images/badges, links, code) is preserved there verbatim. Rules are memoized on (theme, styles, segment index) and all props are referentially stable, so **unchanged segments never re-render on scroll**. Each segment gets an edge variant of the markdown styles (first/middle/last body padding) so the document-level `body` padding reproduces exactly.
+3. `MarkdownViewer` renders a **`FlatList`** of memoized segments: `testID="markdown-viewer"` (unchanged, now on the FlatList), `contentContainerStyle paddingBottom: 32` (unchanged), `onScroll` Animated.event + 200 px scroll-to-top threshold logic (unchanged), `scrollEnabled={!isZoomed}` (unchanged, zoom feature), `keyExtractor = String(segmentIndex)`. Windowing: `initialNumToRender={10}`, `maxToRenderPerBatch={5}`, `windowSize={9}` (≈9 viewports mounted around the viewport — tuned so fast flings rarely outrun the window, which would unmount/remount segments and reload mermaid WebViews). `removeClippedSubviews` is explicitly `false` — windowing unmounts off-window items, and Android subtree clipping under the zoom transform had known edge cases (the old `hasMermaidFence` pre-scan mitigation is gone; see [report.md](report.md)).
+
+**Anchor scrolling** — the legacy heading-position `onLayout` registry is replaced by `buildHeadingSegmentMap(segments)` (pure domain, unit-tested): a static slug → segmentIndex map built by scanning segments for top-level ATX/setext headings outside fences + single-line HTML headings (duplicate slugs resolve LAST-WINS, matching the legacy registry's overwrite order; heading text is stripped of common inline markdown before `slugify` — byte-identical for plain-text headings). `#anchor` links call `flatListRef.scrollToIndex({ index, animated: true, viewPosition: 0 })`. Targets that were never measured (no `getItemLayout` — variable heights) go through `onScrollToIndexFailed`: an estimated non-animated offset brings the region into view, then the exact jump is retried (capped at 3 attempts, each re-estimating from the updated average item length). Scroll-to-top: `scrollToOffset({ offset: 0, animated: true })`.
+
+**Per-segment testID indices (ID-shape change)** — mermaid/latex/html testIDs keep their SHAPES (`mermaid-diagram-<n>`, `latex-block-<n>`, `latex-inline-<n>`, `latex-error-<n>`, `markdown-details-<n>`, `markdown-summary-<n>`, `markdown-html-image-<n>`, `markdown-svg-<n>`) but the counters are now LOCAL to each segment: values restart at 0 in every segment (previously unique document-wide). The Detox suite does not assert those indices.
+
+**Loading indicator** — see the [Pinch Zoom](#pinch-zoom) section's *Render loading indicator* paragraph: the top-left spinner reacts to segment mounts (registered on mount, settled on the segment's first `onLayout` + a small settle tick, with a fallback timer), staggered formula mounts, and mermaid WebView loads.
+
+**Limitations**:
+
+- **Mermaid WebViews reload on scroll-back**: off-window items unmount (that IS the virtualization), so a diagram scrolled far out of the window reloads its WebView when it scrolls back in (a brief placeholder height while mermaid re-renders). Accepted tradeoff — keeping WebViews alive would defeat windowing.
+- **HTML-embedded heading anchors**: `<h1>`–`<h6>` inside html blocks are mapped to their SEGMENT only when the heading sits on a single line inside the segment (cheap regex scan); multi-line html headings are not mapped (anchor = no-op). Headings nested inside blockquotes are also not mapped (the static scan only sees top-level ATX/setext) — both were position-based in the legacy registry but cannot resolve a FlatList item index reliably under windowing.
+- **Huge atomic segments**: a segment is the smallest unsplittable unit — one giant list or one giant `<details>` is ONE FlatList item and mounts whole (the splitter must not cut CommonMark structures). Pathological documents with a single enormous list get no virtualization benefit inside it.
+- **Anchor jump to a distant, never-measured segment** lands via the estimate+retry path (above) — visually exact after the retry window, but the first jump may briefly overshoot/undershoot by a few dozen pixels on very long documents.
+
 ## Pinch Zoom
 
 The document viewer supports **two-finger pinch zoom** via the existing
 `react-native-gesture-handler` (v3 hook API + RN `Animated` native-driver
-transforms — no new dependencies). The gesture layer wraps the document
-`ScrollView` in [`ZoomableView.tsx`](src/presentation/components/ZoomableView.tsx),
+transforms — no new dependencies). The gesture layer wraps the document list
+(`FlatList` — virtualized, see [Virtualized Rendering](#virtualized-rendering))
+in [`ZoomableView.tsx`](src/presentation/components/ZoomableView.tsx),
 which adds an `Animated.View` transform (translate + scale) around it; the
-`ScrollView` itself and all its scroll-to-top / anchor-scrolling logic are
+list itself and all its scroll-to-top / anchor-scrolling logic are
 untouched, and the floating scroll-to-top / theme toggles stay outside the
 zoomable canvas.
 
@@ -259,7 +285,7 @@ zoomable canvas.
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Pinch (2 fingers)              | Focal zoom around the pinch centroid — the content point under the centroid stays fixed. Scale clamped to **[1, 4]**.                     |
 | Two-finger pan (not zoomed)    | Move the canvas; bounded (vertical margin bound). At identity a one-finger drag never activates it, so document scrolling is untouched.   |
-| One-finger pan (while zoomed)  | Move the zoomed canvas in ALL directions. The document ScrollView's `scrollEnabled` is false meanwhile (toggled at zoom transitions only), so there is no vertical conflict; at identity the pan is disabled and can never compete with scrolling. |
+| One-finger pan (while zoomed)  | Move the zoomed canvas in ALL directions. The document list's `scrollEnabled` is false meanwhile (toggled at zoom transitions only), so there is no vertical conflict; at identity the pan is disabled and can never compete with scrolling. |
 | Double-tap                     | Animate back to identity (scale 1, translate 0) and re-enable scrolling immediately.                                                      |
 | One finger (not zoomed)        | **Unchanged** — normal document scrolling (zero gesture conflicts by design).                                                            |
 
@@ -293,12 +319,19 @@ toggled from lightweight state at zoom transitions only. A
 ([`App.tsx`](src/app/App.tsx)) — RNGH v3 requires it above every
 `GestureDetector` on native.
 
-**Formula loading indicator**: heavy documents mount their LaTeX formulas in
-staggered chunks after first paint; while any formula is still pending its
-native mount, a small spinner (top-left of the viewer,
-`pointerEvents="none"`, testID `formula-loading`) shows via a tiny observable
-([`formulaLoadRegistry.ts`](src/presentation/components/markdown/formulaLoadRegistry.ts),
-consumed with `useSyncExternalStore`) and disappears when the last chunk mounts.
+**Render loading indicator** (reacts to virtualization): heavy documents mount
+their LaTeX formulas in staggered chunks after first paint AND mount document
+segments window-by-window; while ANY render unit is still pending — a newly
+mounted segment (until mounted AND laid out), a staggered formula mount, or a
+mermaid WebView (until loaded) — a small spinner (top-left of the viewer,
+`pointerEvents="none"`, testID `formula-loading`, kept for Detox continuity)
+shows via a tiny observable
+([`renderLoadRegistry.ts`](src/presentation/components/markdown/renderLoadRegistry.ts),
+consumed with `useSyncExternalStore`; renamed from `formulaLoadRegistry` with
+the virtualization feature) and disappears when everything settles. First
+open: the spinner runs until the initial segment batch + its formulas settle;
+scrolling into new regions: it flashes on while new segments/formulas mount
+and off when they settle. It NEVER blocks touches.
 
 **Limitations**:
 
@@ -306,9 +339,10 @@ consumed with `useSyncExternalStore`) and disappears when the last chunk mounts.
   this stack — the gesture wrapper is guarded with `Platform.OS !== "web"` and
   web renders plain (non-zoomable) children.
 - **Not device-verified here** (build/test environment only). Device-test
-  caveats — ScrollView coexistence, `removeClippedSubviews` under a transformed
-  parent, nested horizontal ScrollViews inside the zoomed canvas, double-tap vs
-  link taps — are recorded in [report.md](report.md).
+  caveats — list coexistence, nested horizontal ScrollViews inside the zoomed
+  canvas, double-tap vs link taps — are recorded in [report.md](report.md).
+  (`removeClippedSubviews` under a transformed parent is moot now: the
+  virtualized FlatList runs with `removeClippedSubviews={false}`.)
 - **Zoomed-state re-renders**: toggling `scrollEnabled` re-renders the document
   tree once per zoom TRANSITION (start/end of zoom, double-tap) — never per
   gesture frame.
@@ -655,8 +689,8 @@ Decide which layer your change belongs to before writing code. The dependency ru
 | Define a new external capability the app needs         | `src/domain/repositories/` (a port interface)                                                                                                                                                                              |
 | Implement a port against Expo/native/storage           | `src/data/<feature>/` and wire it in `src/app/container.ts`                                                                                                                                                                |
 | Add UI (screen, component, hook, Zustand slice)        | `src/presentation/{screens,components,hooks,state}/`                                                                                                                                                                       |
-| Render a new fenced-block type (like Mermaid)          | Add a fence rule in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx); keep pure parse/build helpers in `src/domain/services/`                                                               |
-| Render LaTeX math (block/inline)            | Pure markdown-it rules + engine helpers (mathjax-full TeX→SVG) in [`latex.ts`](src/domain/services/latex.ts); the native `SvgXml` component in [`LatexFormula.tsx`](src/presentation/components/markdown/LatexFormula.tsx); wire the rules + render rules in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) |
+| Render a new fenced-block type (like Mermaid)          | Add a fence rule in [`segmentRenderRules.tsx`](src/presentation/components/markdown/segmentRenderRules.tsx) (the per-segment render-rule factory); keep pure parse/build helpers in `src/domain/services/`               |
+| Render LaTeX math (block/inline)            | Pure markdown-it rules + engine helpers (mathjax-full TeX→SVG) in [`latex.ts`](src/domain/services/latex.ts); the native `SvgXml` component in [`LatexFormula.tsx`](src/presentation/components/markdown/LatexFormula.tsx); wire the markdown-it rules in [`MarkdownViewer.tsx`](src/presentation/components/markdown/MarkdownViewer.tsx) + the render rules in [`segmentRenderRules.tsx`](src/presentation/components/markdown/segmentRenderRules.tsx) |
 | Support a new raw/inline HTML tag                      | Add it to the sanitizer allow-list in [`htmlSanitize.ts`](src/domain/services/html/htmlSanitize.ts), then map it to a native component in [`HtmlRenderer.tsx`](src/presentation/components/markdown/html/HtmlRenderer.tsx) |
 | Change app wiring / composition                        | `src/app/App.tsx`, `src/app/container.ts`                                                                                                                                                                                  |
 

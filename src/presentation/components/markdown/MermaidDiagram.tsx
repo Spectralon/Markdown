@@ -18,12 +18,13 @@
  *  - `mermaid-diagram-<index>` on the wrapper View
  *  - `mermaid-error-<index>`   on the error-fallback View
  */
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 
 import { buildMermaidHtml } from "@/domain";
 import { useTheme } from "@/presentation/hooks/useTheme";
+import { renderLoadRegistry } from "./renderLoadRegistry";
 
 interface MermaidDiagramProps {
   code: string;
@@ -44,6 +45,30 @@ export default function MermaidDiagram({ code, index }: MermaidDiagramProps) {
   const [error, setError] = useState<string | null>(null);
 
   const backgroundColor = colors.background;
+
+  // RENDER LOADING INDICATOR (virtualization feature): this WebView counts as
+  // a pending render unit from mount until it finishes loading — settled on
+  // WebView `onLoadEnd`/`onError`, on a mermaid parse error reported via
+  // postMessage, or on unmount (FlatList windowing eviction). The settle is
+  // idempotent (StrictMode-safe); every path funnels through `settleRef`.
+  const settleRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const settle = renderLoadRegistry.register();
+    settleRef.current = settle;
+    return () => {
+      settleRef.current = null;
+      settle();
+    };
+  }, []);
+  const settleLoad = useCallback(() => {
+    settleRef.current?.();
+    settleRef.current = null;
+  }, []);
+  // A parse error swaps in the fallback View (the WebView may never finish a
+  // useful load) — settle immediately.
+  useEffect(() => {
+    if (error !== null) settleLoad();
+  }, [error, settleLoad]);
 
   // Build the self-contained HTML. Lazy-require the multi-MB inlined source so
   // it isn't pulled in until a mermaid fence is actually rendered. Recompute on
@@ -120,6 +145,8 @@ export default function MermaidDiagram({ code, index }: MermaidDiagramProps) {
         androidLayerType="hardware"
         setBuiltInZoomControls={false}
         onMessage={onMessage}
+        onLoadEnd={settleLoad}
+        onError={settleLoad}
       />
     </View>
   );

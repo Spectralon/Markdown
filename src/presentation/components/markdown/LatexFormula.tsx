@@ -20,7 +20,7 @@
  * Block mode: centered container; formulas wider than the available width
  * pan horizontally (the `minWidth: '100%'` inner View centers narrow
  * formulas and grows to the formula width for wide ones — mirrors the fence
- * renderer's horizontal ScrollView pattern in MarkdownViewer.tsx).
+ * renderer's horizontal ScrollView pattern in segmentRenderRules.tsx).
  * Inline mode: bare wrapper around the formula — the parent math row
  * (paragraph/heading/list_item) owns wrapping and alignment.
  *
@@ -39,14 +39,16 @@ import { SvgXml } from "react-native-svg";
 
 import { computeFormulaSize, renderLatexSvg } from "@/domain";
 import { useTheme } from "@/presentation/hooks/useTheme";
-import { formulaLoadRegistry } from "./formulaLoadRegistry";
+import { renderLoadRegistry } from "./renderLoadRegistry";
 
 interface LatexFormulaProps {
   /** Raw LaTeX source (delimiters stripped by the markdown-it rules). */
   latex: string;
   /** true = block (display) math, false = inline math. */
   displayMode: boolean;
-  /** Per-render index for the testID (MarkdownViewer's latexIndexRef). */
+  /** Per-render index for the testID (MarkdownSegment's per-SEGMENT latex
+   *  counter — indices restart at 0 in every segment; ID-shape change
+   *  documented in README). */
   index: number;
   /** Theme text colour — resolves the SVG's `currentColor` paint. */
   color: string;
@@ -97,11 +99,13 @@ function LatexFormula({
   // still pending — and it is idempotent, so React 19 StrictMode's double
   // effect invocation nets exactly one registration. Error fallbacks render
   // immediately and are NEVER registered (condition mirrors the error branch
-  // below exactly).
+  // below exactly). (Registry renamed formulaLoadRegistry → renderLoadRegistry
+  // with the virtualization feature — same semantics, one of its three
+  // pending-unit kinds.)
   useEffect(() => {
     if ("error" in result || size === null) return;
     if (mounted) return;
-    const settle = formulaLoadRegistry.register();
+    const settle = renderLoadRegistry.register();
     return settle;
   }, [mounted, result, size]);
 

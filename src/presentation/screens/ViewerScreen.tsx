@@ -8,9 +8,9 @@
  * `ThemeToggle`. Layout, inset usage, and the `colors.background` fill are
  * identical to the legacy content branch.
  *
- * testIDs live on children: `markdown-viewer` (MarkdownViewer ScrollView) and
- * `theme-toggle` (ThemeToggle). This screen adds no testID of its own — the
- * legacy content `View` had none either.
+ * testIDs live on children: `markdown-viewer` (the MarkdownViewer FlatList —
+ * virtualized document list) and `theme-toggle` (ThemeToggle). This screen
+ * adds no testID of its own — the legacy content `View` had none either.
  */
 import React from "react";
 import { View } from "react-native";

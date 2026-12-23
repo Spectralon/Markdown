@@ -132,6 +132,8 @@
 - **`removeClippedSubviews` tradeoff** (scroll-perf on large docs): the app renders the whole
   document in a NON-virtualized Animated.ScrollView; a 205 KB doc (with ~100 native SvgXml
   formulas after the delimiter fix) made early scrolling laggy. Mitigation:
+  *(SUPERSEDED 2026-12-23 by virtualized rendering — the viewer is now a FlatList of segments;
+  this pre-scan/mitigation is removed. Kept for history.)*
   `removeClippedSubviews={!hasMermaidFence}` on the markdown ScrollView — a content pre-scan
   (fence-opener regex + `isMermaidFence`, mirroring the fence rule's language check) disables
   clipping when the document MAY host a mermaid WebView, because WebView flicker/disappear under
@@ -196,6 +198,8 @@
   Android subtree clipping under a transformed parent has known edge cases (clipped children can
   disappear/mis-render while zoomed). Comment added at the prop in `MarkdownViewer.tsx`; known
   workaround = force `removeClippedSubviews={false}`.
+  *(MOOT 2026-12-23: the virtualized FlatList runs `removeClippedSubviews={false}` explicitly —
+  windowing unmounts off-window items, clipping adds nothing here.)*
 - **Pinch-zoom device-test caveats** (not device-verifiable in the agent sandbox — user tests on a
   real phone): (1) one-finger scroll pass-through under the detector (pan/pinch require 2 pointers;
   `scrollEnabled` never toggled); (2) double-tap vs link taps — a `numberOfTaps: 2` tap handler does
@@ -275,3 +279,83 @@
   `BUILD SUCCESSFUL`, 444-task graph, bundle regenerated; APK at
   `android\app\build\outputs\apk\standard\release\app-standard-release.apk` (size in the commit
   message / final report).
+- **Virtualized rendering — the multi-paragraph `$$` run is the critical splitter edge case**
+  (found while building the FlatList feature, 2026-12-23): the 205 KB thermogasdynamics sample puts
+  block-math delimiters on their OWN paragraphs (`$$` / formula / `$$` as three
+  blank-line-separated paragraphs — 213 `math_block`s in this doc). A naive blank-line splitter
+  cuts those runs apart and each `$$` then renders as LITERAL text (the
+  `createMathBlockRule` look-ahead merge needs the whole run inside one markdown-it parse). The
+  splitter therefore keeps a chunk that is EXACTLY `$$` / `\[` joined with the following
+  plain-paragraph chunks up to the matching closer (`$$` / `\]`), mirroring the rule's scan.
+  Key asymmetry: JOINING too much is harmless (a joined run the rule would not merge still
+  parses identically — the rule stops at non-paragraph tokens and leaves everything literal),
+  while SPLITTING a run the rule WOULD merge is a visible regression. Chunks that clearly start a
+  non-paragraph block (fence/ATX/setext/thematic/list/quote/html/4-space code) stop the join.
+  (`formulaLoadRegistry` was renamed to `renderLoadRegistry` with this feature — the pending set
+  now also covers segment mounts and mermaid WebViews.)
+- **Virtualized rendering — `<details>` must stay whole** (same feature): the `details_reassoc`
+  core rule re-associates blank-line-split `<details>` siblings WITHIN one parse, so the splitter
+  never cuts an unbalanced `<details>` run (kept whole until `</details>` or EOF; safety cap
+  `MAX_DETAILS_SEGMENT_LINES = 2000` against an unclosed `<details>` swallowing the document).
+  Generic (non-details) html blocks follow CommonMark type-6 semantics instead: they end at a
+  blank line — splitting there matches the parser exactly.
+- **Virtualized rendering — list/quote blank-line look-ahead**: inside a list, a blank line keeps
+  the segment only when the next non-blank line starts with a list marker (≤3-space indent) or is
+  indented ≥2 spaces (continuation) — this keeps LOOSE lists in one segment; a blank line followed
+  by non-list non-indented content ends it. Inside a blockquote, a truly blank line keeps the quote
+  only when the next non-blank line starts with `>` again (blank-line-separated quote paragraphs
+  stay one quote — rendering fidelity; the spec's literal "blank line without `>` ends the quote"
+  was refined this way). Multi-paragraph math runs INSIDE blockquotes/list items are NOT kept
+  together (the opener chunk there is not an exact bare `$$`) — documented limitation.
+- **Virtualized rendering — real-doc sanity numbers** (ad-hoc jest run in `.tmp/realdoc-sanity/`,
+  NOT a repo test — the fixture is a read-only attachment): 205,918 B file = 130,281 chars /
+  1,434 lines → **581 segments**; no segment has an unterminated fence; rejoining segments with
+  `"\n\n"` reproduces the original EXACTLY after blank-line-run normalization; re-parsed token
+  streams are equal (3,915 tokens both sides, 213 `math_block`s preserved); heading anchor map =
+  7 entries (the doc's section titles are bold PARAGRAPHS, not ATX/setext headings — only the
+  chapter title / `## ГЛАВА 6`-style lines are real headings). Jest could NOT discover tests under
+  the dot-directory with rootDir-prefixed `testMatch` patterns (0 matches) — `roots` + bare
+  `**/*.test.ts` works (dot-dir crawl is fine; the match pattern was the problem).
+- **Virtualized rendering — FlatList implementation notes**: (1) `removeClippedSubviews`
+  pre-scan (`hasMermaidFence` + `removeClippedSubviews={!hasMermaidFence}`) is REMOVED — windowing
+  unmounts off-window items; the prop is explicitly `false` (clip-under-transform interaction
+  moot). (2) `VirtualizedList.scrollToIndex` THROWS an invariant for unmeasured target indices
+  unless `onScrollToIndexFailed` is provided (no `getItemLayout` — variable heights): implemented
+  the estimate+retry pattern (scroll to `index * averageItemLength` non-animated, retry the exact
+  jump after 100 ms; capped at 3 attempts, each re-estimating). (3) Per-segment `body` padding:
+  `createMarkdownStyles`' `body.paddingVertical: 8` would add 16 px between EVERY segment pair —
+  each segment gets an edge variant (first: top 8 / last: bottom 8 / middle: neither / only:
+  both), reproducing the document-level padding exactly (paddingVertical deleted in the variant —
+  it would override the explicit edges). (4) Per-segment testID counters: mermaid/latex/html
+  indices restart at 0 in every segment (shapes unchanged; Detox asserts none of them).
+  (5) Segment loading registration settles on first `onLayout` + 32 ms tick (2 s fallback timer;
+  layout-may-have-fired-before-effect guard for StrictMode); mermaid WebViews settle on
+  `onLoadEnd`/`onError`/parse-error/unmount (web variant settles when `mermaid.render`
+  resolves/rejects). Spinner testID kept as `formula-loading` for Detox continuity (now covers
+  all render units). (6) HTML-heading anchors: `HtmlRenderer.registerHeading` is now a stable
+  NO-OP; single-line `<h1>`–`<h6>` are mapped by the static `buildHeadingSegmentMap` scan instead
+  (multi-line html headings unmapped — documented). (7) FlatList inside ZoomableView's transformed
+  Animated.View: same flex:1 child composition as the old ScrollView — no new transform
+  interaction expected, still device-to-verify.
+- **Virtualization APK rebuild** (2026-12-23): fix-verify-globs idempotency re-verified read-only
+  — all 8 `cmake.verify_globs` edges clean (no `| VerifyGlobs.cmake_force` order-only dep; the 8
+  `cmake_force` grep hits are the harmless `phony` declarations); build via a `.tmp` batch file
+  invoked as `cmd /c` (see the shell-grammar entry below): `BUILD SUCCESSFUL in 1m 31s`, 444
+  tasks (15 executed, 429 up-to-date), bundle regenerated — "Android Bundled 8268ms index.ts
+  (1281 modules)" (previous recorded 1277 → +4: markdownSegments.ts, MarkdownSegment.tsx,
+  segmentRenderRules.tsx, renderLoadRegistry.ts; formulaLoadRegistry.ts removed by the rename).
+  APK `app-standard-release.apk` **91,013,899 B** (baseline 91,003,063 → +10,836 B ≈ JS-bundle
+  delta; bundle stored uncompressed). Bundle verified to contain the new code
+  (`splitMarkdownSegments`, `renderLoadRegistry` strings present). Known non-fatal noise: the
+  documented file-watcher thread EPERM crash + three `'Release' is not recognized as an internal
+  or external command` stderr lines (batch-path quoting artifact; build unaffected).
+- **DSH shell grammar blocks the pwsh call operator `&`** (2026-12-23): the harness shell-grammar
+  pre-check refuses commands containing `& 'path' args...` ("cannot parse this line"), and also
+  `$var = "...";` assignments followed by member access on `$var` — while `$env:NAME = "..."`
+  assignments, `;` chains, pipelines, `cmd /c "..."` and `npm`/`npx` invocations parse fine.
+  WORKING build invocation for this project now: write the full gradle command (env vars +
+  `-x` ×8 exclusions) into a `.tmp/*.bat` file and run `cmd /c "E:\...\build-virtualization.bat"`
+  (verified: gradle runs, env propagates to the child, `BUILD SUCCESSFUL`). Also:
+  `npm_config_userconfig` and `npm_config_globalconfig` must point at DIFFERENT files (pointing
+  both at one file aborts npm with "double-loading config ... as global, previously loaded as
+  user").

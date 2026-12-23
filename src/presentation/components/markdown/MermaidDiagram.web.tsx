@@ -22,6 +22,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { getMermaidTheme } from "@/domain";
 import { useTheme } from "@/presentation/hooks/useTheme";
+import { renderLoadRegistry } from "./renderLoadRegistry";
 
 interface MermaidDiagramProps {
   code: string;
@@ -44,6 +45,27 @@ export default function MermaidDiagram({ code, index }: MermaidDiagramProps) {
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const containerRef = useRef<View | null>(null);
+
+  // RENDER LOADING INDICATOR (virtualization feature; parity with the native
+  // WebView implementation): pending from mount until mermaid.render()
+  // settles (success OR error) or the component unmounts. Idempotent settle —
+  // StrictMode-safe. Theme-driven re-renders don't re-register (the unit
+  // covers the initial mount burst, same as native).
+  const settleRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const settle = renderLoadRegistry.register();
+    settleRef.current = settle;
+    return () => {
+      settleRef.current = null;
+      settle();
+    };
+  }, []);
+  useEffect(() => {
+    if (svg !== null || error !== null) {
+      settleRef.current?.();
+      settleRef.current = null;
+    }
+  }, [svg, error]);
 
   useEffect(() => {
     let cancelled = false;
