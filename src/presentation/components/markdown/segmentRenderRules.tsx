@@ -457,15 +457,30 @@ export function createSegmentRenderRules(
         }
       }
 
-      const contentChildren = (children as any[]).map((el, i) =>
-        kids[i]?.type === "math_inline" ? (
-          <RNView key={`m-${i}`} style={stylesArg._mathItem}>
-            {el}
-          </RNView>
-        ) : (
-          el
-        ),
-      );
+      const contentChildren: React.ReactNode[] = [];
+      // Same formula+next-element grouping as the paragraph math row (see the
+      // `paragraph` rule): the text continues on the formula's line instead of
+      // dropping to a line of its own (user-reported "переносы после формул"
+      // in symbol lists).
+      for (let i = 0; i < kids.length; i++) {
+        const el = (children as any[])[i];
+        if (kids[i]?.type === "math_inline") {
+          const nextEl = (children as any[])[i + 1];
+          const hasNext =
+            i + 1 < kids.length && kids[i + 1]?.type !== "math_inline";
+          contentChildren.push(
+            <RNView key={`mg-${i}`} style={stylesArg._mathGroup}>
+              <RNView key={`m-${i}`} style={stylesArg._mathItem}>
+                {el}
+              </RNView>
+              {hasNext ? nextEl : null}
+            </RNView>,
+          );
+          if (hasNext) i++;
+        } else {
+          contentChildren.push(el);
+        }
+      }
 
       if (hasParents(parent, "bullet_list")) {
         return (
@@ -650,26 +665,44 @@ export function createSegmentRenderRules(
       }
       // LaTeX inline-math paragraphs (LaTeX feature): when ANY direct child
       // is a `math_inline` token, render the children into a wrapping flex
-      // row so the formula flows inline with the surrounding text runs
-      // (`textgroup` <Text> elements and formula Views become row items and
-      // wrap together, baseline-centred). Badge runs keep priority above;
-      // paragraphs without math fall through UNCHANGED (badge-row logic and
-      // the stock renderer are untouched).
+      // row so formulas sit inline with the surrounding text runs. RN flex
+      // items are atomic rectangles, so a bare formula item + a long text
+      // chunk WRAP onto separate lines (the formula alone on a line — the
+      // user-reported "переносы после формул"). Fix: group each formula WITH
+      // the following non-formula element into one shrinkable inner row
+      // (`_mathGroup`): the text then continues on the formula's line and
+      // wraps at the right edge, like real inline flow. True mid-sentence
+      // wrapping around a native SVG is impossible in RN (Text cannot host
+      // native views) — this is the closest faithful approximation. Badge
+      // runs keep priority above; paragraphs without math fall through
+      // UNCHANGED (badge-row logic and the stock renderer untouched).
       const hasMath = kids.some((c) => c?.type === "math_inline");
       if (hasMath) {
-        return (
-          <RNView key={node.key} style={stylesArg._mathRow}>
-            {(children as any[]).map((el, i) =>
-              kids[i]?.type === "math_inline" ? (
-                // Pin the formula to its natural width (same rationale as
-                // _badgeItem in the badge-row fix above).
+        const items: React.ReactNode[] = [];
+        for (let i = 0; i < kids.length; i++) {
+          const el = (children as any[])[i];
+          if (kids[i]?.type === "math_inline") {
+            const nextEl = (children as any[])[i + 1];
+            const hasNext =
+              i + 1 < kids.length && kids[i + 1]?.type !== "math_inline";
+            items.push(
+              <RNView key={`mg-${i}`} style={stylesArg._mathGroup}>
+                {/* Pin the formula to its natural width (same rationale as
+                    _badgeItem in the badge-row fix above). */}
                 <RNView key={`m-${i}`} style={stylesArg._mathItem}>
                   {el}
                 </RNView>
-              ) : (
-                el
-              ),
-            )}
+                {hasNext ? nextEl : null}
+              </RNView>,
+            );
+            if (hasNext) i++;
+          } else {
+            items.push(el);
+          }
+        }
+        return (
+          <RNView key={node.key} style={stylesArg._mathRow}>
+            {items}
           </RNView>
         );
       }

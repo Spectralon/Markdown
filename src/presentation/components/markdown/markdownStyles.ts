@@ -262,6 +262,19 @@ export const createMarkdownStyles = (isDark: boolean, colors: ThemeColors) =>
       columnGap: 4,
       rowGap: 2,
     },
+    // Formula + following text chunk grouped into ONE shrinkable inner row
+    // (paragraph & list-item math rows). RN flex items are atomic rectangles:
+    // a bare formula item next to a long text chunk wraps the WHOLE chunk onto
+    // the next line (formula alone on a line — user-reported "переносы после
+    // формул"). Grouping them lets the text continue on the formula's line and
+    // wrap at the right edge — the closest RN can get to real inline flow
+    // (Text cannot host native SVG views mid-sentence).
+    _mathGroup: {
+      flexDirection: "row",
+      alignItems: "center",
+      flexShrink: 1,
+      flexGrow: 0,
+    },
     // Pins a rendered formula element to its natural width inside a math row
     // (same rationale as `_badgeItem`: without flexShrink:0 the formula View
     // can be shrunk to an equal share of the row). No `cursor` — formulas are

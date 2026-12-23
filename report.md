@@ -115,6 +115,25 @@
   `Microsoft\Windows\PowerShell\ModuleAnalysisCache\` and a stray 0-byte `cmake` file in the
   working directory of every script run (seen twice in the repo root). Run helper scripts with
   the pwsh 7 portable on PATH (`pwsh -File …`) instead; delete the artifacts if they appear.
+- **Inline math "переносы после формул" (user screenshots 2026-12-23)**: the math-row fix
+  (wrapping flex row) still stacked formula-then-text onto separate lines because flex items are
+  ATOMIC rectangles — a long text chunk that doesn't fit beside the formula wraps wholly to the
+  next line. RN `<Text>` cannot host native SVG, so true mid-sentence inline flow is impossible;
+  the fix groups each formula WITH the following text element into one shrinkable inner row
+  (`_mathGroup` in markdownStyles, applied in the paragraph and list_item math rules) so text
+  continues on the formula's line. Separate bug from the same screenshots: `($0 \le x \le l_0 + l$)`
+  stayed literal because the inline rule had an OPENING digit guard (`$5`-is-money heuristic);
+  pandoc semantics keep only the CLOSING digit guard (`$5 and $10`), so the guard was removed.
+- **Rotation blanked the document (user report 2026-12-23)**: the manifest already had
+  `configChanges` with orientation (no activity recreation), but rotating widens the column →
+  paragraphs wrap less → content SHORTER while the FlatList keeps its pixel offset; a deep offset
+  lands past the end of the new content and the window renders BLANK until the user scrolls
+  (reproduced on the emulator: 30 flings → rotate → blank landscape; 10 flings → rotate → fine).
+  Fix: `scrollRestoreOffset` (pure, unit-tested) + MarkdownViewer tracks offset/contentHeight,
+  stashes the ratio on a viewport WIDTH change (Dimensions listener) and re-applies it in
+  `onContentSizeChange` against the new height. The intermittent rotation CRASH could not be
+  reproduced on the emulator (4 rotations, clean logcat) — if the user hits it again, capture
+  `adb logcat -b crash` around the rotation.
 - **KaTeX has NO SVG output** (LaTeX feature, established 2026-12-21): katex's `output` option only
   accepts `"html" | "mathml" | "htmlAndMathml"` (its own type defs + katex.org/docs/options.html);
   `output:'svg'` silently falls back to HTML (verified by runtime probe on 0.19.1). KaTeX's internal

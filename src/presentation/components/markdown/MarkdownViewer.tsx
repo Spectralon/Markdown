@@ -39,6 +39,7 @@
  * `segmentRenderRules.tsx` (used per segment by `MarkdownSegment.tsx`).
  */
 import React, {
+  useEffect,
   useCallback,
   useMemo,
   useRef,
@@ -48,6 +49,7 @@ import React, {
 import {
   Animated,
   ActivityIndicator,
+  Dimensions,
   FlatList,
   Linking,
   NativeScrollEvent,
@@ -66,6 +68,7 @@ import {
   replaceEmojiShortcodes,
   splitMarkdownSegments,
   buildHeadingSegmentMap,
+  scrollRestoreOffset,
   type DetailsToken,
 } from "@/domain";
 
@@ -266,6 +269,45 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   anchorMapRef.current = anchorMap;
   const anchorRetryCountRef = useRef(0);
 
+  // ROTATION POSITION PRESERVE (device bug, 2026-12-23): rotating widens the
+  // column, paragraphs wrap less and the content becomes SHORTER — the
+  // FlatList's pixel offset can end up past the end of the new content and
+  // the window shows BLANK until the user scrolls. Track the live offset and
+  // content height; on a viewport WIDTH change stash the relative ratio, then
+  // re-apply it against the re-laid-out content height (scrollRestoreOffset).
+  const lastOffsetRef = useRef(0);
+  const lastContentHeightRef = useRef(0);
+  const lastViewportWidthRef = useRef(Dimensions.get("window").width);
+  const pendingRestoreRatioRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const sub = Dimensions.addEventListener("change", ({ window }) => {
+      if (Math.abs(window.width - lastViewportWidthRef.current) <= 1) return;
+      lastViewportWidthRef.current = window.width;
+      if (lastContentHeightRef.current > 0) {
+        pendingRestoreRatioRef.current = Math.min(
+          1,
+          Math.max(0, lastOffsetRef.current / lastContentHeightRef.current),
+        );
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  const handleContentSizeChange = useCallback((_w: number, h: number) => {
+    const oldH = lastContentHeightRef.current;
+    lastContentHeightRef.current = h;
+    const ratio = pendingRestoreRatioRef.current;
+    pendingRestoreRatioRef.current = null;
+    if (ratio === null || oldH <= 0 || h <= 0) return;
+    const target = scrollRestoreOffset(ratio * oldH, oldH, h);
+    // One frame later — the new layout must be committed before forcing the
+    // offset, otherwise the list re-clamps against the stale geometry.
+    requestAnimationFrame(() => {
+      flatListRef.current?.scrollToOffset({ offset: target, animated: false });
+    });
+  }, []);
+
   // In-document anchor links (`#slug`) scroll the FlatList to the heading's
   // SEGMENT via the static map; external links fall through to the default
   // opener. Returning false for `#…` tells the library not to hand the href
@@ -355,6 +397,7 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
           useNativeDriver: Platform.OS !== "web",
           listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
             const y = e.nativeEvent.contentOffset.y;
+            lastOffsetRef.current = y;
             const past = y > SCROLL_TO_TOP_THRESHOLD;
             if (past !== wasPastThresholdRef.current) {
               wasPastThresholdRef.current = past;
@@ -453,6 +496,7 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
           // mitigation is removed (windowing supersedes it — see report.md).
           removeClippedSubviews={false}
           onScrollToIndexFailed={handleScrollToIndexFailed}
+          onContentSizeChange={handleContentSizeChange}
         />
       </ZoomableView>
       <ScrollToTopButton ref={scrollButtonRef} onPress={scrollToTop} />

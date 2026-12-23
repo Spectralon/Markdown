@@ -382,6 +382,18 @@ describe("math_inline rule", () => {
     expect(inlineChildren("$ 5").map((c) => c.content).join("")).toBe("$ 5");
   });
 
+  it("opening digit is allowed: `$0 \\le x \\le l_0 + l$` is math (pandoc semantics)", () => {
+    // User-doc regression (2026-12-23): the old opening-digit guard left
+    // `($0 \le x \le l_0 + l$)` literal in prose. Currency prose is still
+    // literal via the closing digit guard (see the test above).
+    expect(typesOf(inlineChildren("$0 \\le x \\le l_0 + l$"))).toContain(
+      "math_inline",
+    );
+    expect(typesOf(inlineChildren("($0 \\le x \\le l_0 + l$)"))).toContain(
+      "math_inline",
+    );
+  });
+
   it("closing digit guard: `$x$5` stays literal", () => {
     const children = inlineChildren("$x$5");
     expect(typesOf(children)).not.toContain("math_inline");

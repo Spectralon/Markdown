@@ -663,10 +663,13 @@ function matchDollarDelimited(state: any): boolean {
   if (first === undefined) return false;
   if (isSpaceChar(first)) return false; // `$ …` — content must not start with whitespace
   if (first === "$") return false; // `$$` — block delimiter territory
-  if (isDigitChar(first)) return false; // `$5` — currency, not math
   if (open > 0 && src[open - 1] === "$") return false; // second `$` of a `$$` run:
   // without this, `Title $$x$$` would match `$x$` starting at the SECOND
   // dollar (leaving a stray `$` behind). `$$` sequences are block territory.
+  // NOTE: no OPENING digit guard (pandoc semantics): `$0 \le x \le l_0 + l$`
+  // is real math starting with a digit (user doc, 2026-12-23 — the old guard
+  // left it literal). Currency prose stays literal via the CLOSING digit
+  // guard below (`$5 and $10`: the closing `$` is followed by `1`).
 
   // Closing `$`: first unescaped one. `\` + any char is skipped as a pair so
   // `\$` inside the formula does not close it.
