@@ -220,3 +220,58 @@
   workspace `.tmp` paths before `npm run`. Jest 30 renamed `--testPathPattern` →
   `--testPathPatterns`. A PowerShell port of the verify-globs fix lives at
   `.tmp\fix-verify-globs.ps1` (unrunnable here — policy; verified equivalent by inspection).
+- **`transformOrigin: "left top"` is device-unreliable on Android** (pinch-zoom device feedback
+  round 2, 2026-12-23): RN's JS side DOES process the prop (`Libraries/StyleSheet/
+  processTransformOrigin.js` maps `"left top"` → `[0, 0, 0]`; `BaseViewConfig.android.js`
+  registers `transformOrigin: true`; `BaseViewManager.setTransformProperty` wraps the matrix by
+  `T(origin−center)·M·T(center−origin)`), BUT the bridgeless/Fabric path may route through
+  `TransformHelper.nativeProcessTransform` (C++) and the effective pivot behavior on a real device
+  could not be verified in the sandbox. Worst case assumed → replaced with an ORIGIN-INDEPENDENT
+  nested composition in `ZoomableView`: OUTER view translates (translate is origin-independent),
+  INNER view scales around its DEFAULT CENTER origin (stable); the outer translate is pre-compensated
+  by `center·(k−1)` per axis (`compensateForCenterOrigin` / `uncompensateForCenterOrigin` in
+  `services/zoom.ts`, unit-tested incl. inverse round-trip + a render-equivalence sanity check:
+  `c + k(q−c) + tComp === k·q + t`). Center = viewport center from the outer view's onLayout (the
+  inner view fills the outer); a layout change (rotation) re-compensates the current transform.
+  Both animated views carry `collapsible={false}` so their transform layers are never merged away.
+- **Horizontal escape root cause + fix**: the round-1 margin-based horizontal bound
+  (`tx ∈ [margin − k·W, W − margin]`) allowed the content edge to stop `margin` px INSIDE the
+  viewport — a visible gap at the left/right edge while zoomed ("документ убегает за пределы левой
+  и правой границы"). Replaced with a COVERAGE clamp in `boundedTranslate`: when zoomed the scaled
+  canvas (width `k·W`) must always cover `[0, W]` → `tx ∈ [−(k−1)·W, 0]`, collapsing to `[0, 0]`
+  (forced `tx = 0`) at identity. The margin concept now applies to the VERTICAL axis only.
+  (`-(1-1)*V` produces `-0` in JS — normalized to `+0` in `boundHorizontal`.)
+- **One-finger-pan / scroll coexistence decision** (round 2 fix 1c): the INSTALLED RNGH 3.0.1
+  supports a per-gesture `enabled` config option — verified end-to-end in the package sources:
+  JS whitelist (`src/v3/hooks/utils/propsWhiteList.ts` CommonConfig includes `'enabled'`, passed
+  through `configUtils` to the native side) → native `GestureHandler.Factory.updateConfig` reads
+  `KEY_ENABLED = "enabled"` → `handler.isEnabled` setter (disabling an ACTIVE handler cancels it on
+  the UI thread — a clean handoff with no transform jump). No imperative/shared-value path exists
+  without reanimated, so `enabled` is toggled from LIGHTWEIGHT React state (`zoomed`), changing
+  only at zoom TRANSITIONS (hysteresis: true above 1.01, false at ≤ 1; dead band keeps the last
+  state) — never per frame. TWO mutually exclusive pan gestures share one begin/update/finalize
+  logic + the `panDelta` ref: `panTwoFinger` (minPointers 2, `enabled: !zoomed` — round-1 behavior;
+  a one-finger drag never activates it) and `panOneFinger` (minPointers 1, `enabled: zoomed` —
+  active only while `scrollEnabled={false}`, so no vertical conflict). Mutual exclusion means they
+  are never both active → no double-write conflict on the shared refs. With 2+ fingers down while
+  zoomed, `panOneFinger` tracks the last pointer — the same feel as round-1 two-finger pan
+  (averageTouches defaults to false on Android). MarkdownViewer toggles `scrollEnabled={!isZoomed}`
+  from ZoomableView's `onZoomedChange` callback (transition-only; the document tree re-renders once
+  per transition, never per frame).
+- **Formula loading indicator design** (round 2 fix 2): `formulaLoadRegistry.ts` — a plain module
+  observable (NOT zustand: no container/DI dependencies, so it stays unit-testable in the pure
+  node-env jest suite; consumed via `useSyncExternalStore` with stable module-level function
+  identities). `register()` increments the pending count and returns an IDEMPOTENT settle
+  function — React 19 StrictMode's double effect invocation (mount → cleanup → mount) nets exactly
+  one registration and the count can never go negative. `LatexFormula` registers while its
+  staggered mount is pending (effect deps `[mounted, result, size]`; cleanup settles on the mount
+  flip or unmount); error fallbacks render immediately and are never registered (condition mirrors
+  the error branch exactly). MarkdownViewer renders the spinner (top-left, `pointerEvents="none"`,
+  testID `formula-loading`, translucent circular background per theme, `colors.accentBlue`
+  ActivityIndicator) while `pendingFormulas > 0`; safe-area insets are honored via ViewerScreen's
+  existing edge padding.
+- **Zoom-fixes APK rebuild** (2026-12-23): fix-verify-globs idempotency re-verified read-only (all
+  8 `build.ninja` files still clean — no re-run needed); same `-x` ×8 recipe:
+  `BUILD SUCCESSFUL`, 444-task graph, bundle regenerated; APK at
+  `android\app\build\outputs\apk\standard\release\app-standard-release.apk` (size in the commit
+  message / final report).

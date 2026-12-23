@@ -19,9 +19,16 @@
  * routing (Linking.openURL) — i.e. view-local navigation of the rendered doc.
  * Data fetching / store I/O is NOT here (it lives in the store/hooks/use-cases).
  */
-import React, { useCallback, useMemo, useRef } from "react";
+import React, {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Animated,
+  ActivityIndicator,
   LayoutChangeEvent,
   Linking,
   NativeScrollEvent,
@@ -68,6 +75,7 @@ import ScrollToTopButton, {
   type ScrollToTopButtonHandle,
 } from "@/presentation/components/ScrollToTopButton";
 import ZoomableView from "@/presentation/components/ZoomableView";
+import { formulaLoadRegistry } from "./formulaLoadRegistry";
 
 // Scroll offset (px) past which the floating "scroll to top" button appears.
 // Kept small so the affordance shows soon after the user leaves the top, but
@@ -230,6 +238,22 @@ interface MarkdownViewerProps {
 
 export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   const { isDark, colors } = useTheme();
+
+  // PINCH-ZOOM (fix 1c): zoomed-state mirror reported by ZoomableView at
+  // transitions ONLY (never per frame). While zoomed, the one-finger pan owns
+  // canvas movement and the ScrollView's native scrolling must be off; at
+  // identity scrolling is back on and the pan can never activate.
+  const [isZoomed, setIsZoomed] = useState(false);
+  const handleZoomedChange = useCallback((zoomed: boolean) => {
+    setIsZoomed(zoomed);
+  }, []);
+
+  // FORMULA LOADING INDICATOR: pending staggered-mount formula count (pure
+  // observable; see formulaLoadRegistry.ts). > 0 → spinner top-left.
+  const pendingFormulas = useSyncExternalStore(
+    formulaLoadRegistry.subscribe,
+    formulaLoadRegistry.getPendingCount,
+  );
   const markdownStyles = createMarkdownStyles(isDark, colors);
 
   // Select token colors based on theme
@@ -1019,7 +1043,11 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
           its scroll/anchor logic below are untouched — the wrapper only adds
           an Animated transform layer around it. Web renders plain children
           (RNGH web guard inside ZoomableView). */}
-      <ZoomableView>
+      {/* onZoomedChange fires ONLY at zoomed-state transitions; while zoomed,
+          scrollEnabled=false (the one-finger pan owns canvas movement — no
+          vertical conflict), at identity it's back on and the pan is disabled
+          so document scrolling is never competing. */}
+      <ZoomableView onZoomedChange={handleZoomedChange}>
         <Animated.ScrollView
           ref={scrollViewRef as React.Ref<any>}
           testID="markdown-viewer"
@@ -1027,6 +1055,7 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
           contentContainerStyle={{ paddingBottom: 32 }}
           onScroll={onScroll}
           scrollEventThrottle={16}
+          scrollEnabled={!isZoomed}
           // Scroll-perf mitigation: the document renders in a NON-virtualized
           // ScrollView; large documents (205 KB samples mount ~100 native SVG
           // formulas + thousands of text nodes) make early scrolling laggy.
@@ -1057,6 +1086,38 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
         </Animated.ScrollView>
       </ZoomableView>
       <ScrollToTopButton ref={scrollButtonRef} onPress={scrollToTop} />
+      {/* FORMULA LOADING INDICATOR (fix 2): top-left of the viewer area while
+          staggered formula mounts are still pending. The parent ViewerScreen
+          applies the safe-area insets, so this small margin is already
+          inset-aware. pointerEvents="none" — never blocks gestures. Disappears
+          when the last formula's chunk mounts. */}
+      {pendingFormulas > 0 && (
+        <RNView
+          testID="formula-loading"
+          pointerEvents="none"
+          style={[
+            styles.formulaLoading,
+            {
+              backgroundColor: isDark
+                ? "rgba(248, 248, 242, 0.14)"
+                : "rgba(26, 26, 46, 0.08)",
+            },
+          ]}
+        >
+          <ActivityIndicator size="small" color={colors.accentBlue} />
+        </RNView>
+      )}
     </RNView>
   );
 }
+
+const styles = StyleSheet.create({
+  formulaLoading: {
+    position: "absolute",
+    top: 12,
+    left: 12,
+    padding: 8,
+    borderRadius: 999,
+    zIndex: 10,
+  },
+});

@@ -60,6 +60,8 @@ export {
   focalZoomUpdate,
   boundedTranslate,
   resetTransform,
+  compensateForCenterOrigin,
+  uncompensateForCenterOrigin,
   ZOOM_MIN_SCALE,
   ZOOM_MAX_SCALE,
   ZOOM_DEFAULT_EDGE_MARGIN,

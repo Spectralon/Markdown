@@ -1,72 +1,73 @@
 /**
  * ZoomableView — pinch-zoom wrapper for the document viewer's ScrollView
- * (pinch-zoom feature).
+ * (pinch-zoom feature; device-feedback fixes round 2).
  *
- * UX (fixed spec):
+ * UX:
  *   - Pinch (2 fingers) = focal zoom around the pinch centroid, scale clamped
  *     to [1, 4] (domain math in `@/domain` → services/zoom.ts).
- *   - Two-finger PAN = moves the zoomed canvas, bounded so a margin-sized
- *     strip of content always stays visible (boundedTranslate).
- *   - Double-tap = animates back to identity (scale 1, translate 0).
- *   - ONE-finger behavior is UNCHANGED: normal document scrolling. The pan
- *     handler requires minPointers: 2 and the pinch handler needs two fingers,
- *     so neither can activate during a one-finger scroll — zero gesture
- *     conflicts by design (scrollEnabled is never toggled).
+ *   - Two-finger PAN (while NOT zoomed) = bounded move of the canvas.
+ *   - ONE-finger PAN (while zoomed) = move the zoomed canvas in ALL directions
+ *     (the document ScrollView's `scrollEnabled` is false meanwhile — Markdown
+ *     Viewer toggles it from the `onZoomedChange` callback, so there is no
+ *     vertical conflict). At identity the one-finger pan is `enabled: false`
+ *     and NEVER competes with document scrolling.
+ *   - Double-tap = animate back to identity (scale 1, translate 0) and report
+ *     zoomed=false immediately.
+ *   - HORIZONTAL: the zoomed canvas always covers the viewport (domain
+ *     `boundedTranslate` coverage clamp: tx ∈ [-(k-1)·W, 0], forced 0 at
+ *     identity) — no left/right escape, no margin gap.
  *
- * ARCHITECTURE (installed RNGH 3.0.1 + RN 0.85.3 — verified against the
- * package sources; see report.md for the full native-side findings):
- *   - RNGH v3 HOOK API (`usePinchGesture` / `usePanGesture` / `useTapGesture`
- *     composed with `useSimultaneousGestures`, attached via `GestureDetector`).
- *     The legacy `Gesture.Pinch().handler(...)` builder API still exists in
- *     3.0.1 but is deprecated; the hook API is the v3-blessed pattern (RNGH's
- *     own example app uses exactly this, incl. `disableReanimated: true` with
- *     plain RN `Animated` + `useNativeDriver` transforms — reanimated is NOT
- *     a dependency here and must not be added).
- *   - `disableReanimated: true` routes every callback through the JS-thread
- *     event handler (v3 `eventHandler.ts` → `runCallback`), so the handlers
- *     below are plain JS functions writing `Animated.Value.setValue` — the
- *     native driver then animates/updates the transform off the JS thread.
- *   - `GestureDetector` must live inside a `GestureHandlerRootView` (it throws
- *     in DEV otherwise) — that root view is mounted at the app root in
- *     `src/app/App.tsx`.
- *   - COEXISTENCE CAVEAT (device-test note): the native detector view is a
- *     `ReactViewGroup` styled `display: contents` (RNGH `nativeDetectorStyles`),
- *     so its child participates in the grandparent's layout — the animated
- *     view's `flex: 1` resolves against MarkdownViewer's root View. The
- *     detector never carries user transforms and RNGH reports gesture
- *     coordinates in its single child's layout space; because RN Android
- *     applies transform styles via setScaleX/setTranslationX (NOT
- *     View.setMatrix), RNGH's orchestrator never inverse-transforms the event
- *     coordinates through the live zoom transform — focal/translation values
- *     are stable screen-space numbers (verified in the RN 0.85.3 + RNGH 3.0.1
- *     sources; cannot be device-verified here).
+ * ORIGIN-INDEPENDENT RENDER COMPOSITION (device-feedback fix 1b):
+ *   Do NOT rely on `transformOrigin: "left top"` being honored on Android
+ *   (RN's JS side processes it — `processTransformOrigin`, registered in
+ *   `BaseViewConfig.android` — but the Fabric C++ path + device pivot behavior
+ *   cannot be verified here; assume worst case). Instead:
+ *     - OUTER Animated.View: `transform: [{translateX}, {translateY}]` —
+ *       translate is origin-INDEPENDENT.
+ *     - INNER Animated.View: `transform: [{scale}]` with the DEFAULT CENTER
+ *       origin (stable across platforms).
+ *   Center-origin scale renders `screen = c + k(q − c)`; with the outer
+ *   translate `t` the composition is `k*q + (t − c(k−1))`. To follow the
+ *   domain model `screen = k*q + tx` the outer translate is compensated by
+ *   `c*(k−1)` per axis (`compensateForCenterOrigin`, unit-tested, with its
+ *   inverse round-trip + render-equivalence sanity check). (cx, cy) = viewport
+ *   center from the OUTER view's onLayout; the inner view fills the outer, so
+ *   its center == the viewport center. A layout change (rotation) re-compensates
+ *   the current transform. Same 3 Animated.Values as before, written per frame.
  *
- * COORDINATE MODEL (why the domain formulas work as-is):
- *   - The animated view pins `transformOrigin: "left top"`, so RN renders the
- *     canvas as `screen = scale * q + translate` (scale around the TOP-LEFT,
- *     translate in screen px) — exactly the model `focalZoomUpdate` assumes.
- *     (RN's DEFAULT origin is "center"; with the default, Android decomposes
- *     the matrix into translation + scale-around-center and the plain focal
- *     formula would drift by ~(1 - k) * center/2. `left top` cancels that.)
- *   - RNGH pinch `focalX/focalY` and pan `translationX/Y` arrive in that same
- *     screen space (see coexistence caveat above).
+ * ONE-FINGER PAN / SCROLL COEXISTENCE (device-feedback fix 1c):
+ *   The INSTALLED RNGH 3.0.1 supports a per-gesture `enabled` config option —
+ *   verified end-to-end: JS whitelist (`v3/hooks/utils/propsWhiteList.ts`
+ *   CommonConfig includes 'enabled', passed through `configUtils` to native) →
+ *   native `GestureHandler.Factory.updateConfig` reads `KEY_ENABLED = "enabled"`
+ *   → `handler.isEnabled` setter (disabling an ACTIVE handler cancels it on the
+ *   UI thread — a clean handoff, no transform jump). So TWO pan gestures are
+ *   used, MUTUALLY EXCLUSIVE via `enabled`:
+ *     - panTwoFinger: minPointers 2, `enabled: !zoomed` (round-1 behavior; at
+ *       identity a one-finger drag never activates it → scrolling untouched).
+ *     - panOneFinger: minPointers 1, `enabled: zoomed` (active only while the
+ *       canvas is zoomed and scrollEnabled=false).
+ *   They share the same begin/update/finalize logic + `panDelta` ref; mutual
+ *   exclusion means never both active → no double-write conflict. `enabled`
+ *   toggles via lightweight React state (`zoomed`) — only at zoom TRANSITIONS
+ *   (scale crossing the 1.01 hysteresis threshold / returning to 1), never per
+ *   frame; the hook's config effect pushes the change to native (no re-render
+ *   path exists without reanimated SharedValues in this stack).
  *
- * GESTURE COMPOSITION (pinch + pan running together):
- *   `panDelta` holds the live two-finger pan translation. The pinch handler
- *   computes the focal transform from its begin-captured base and adds
- *   `panDelta`; the pan handler derives its base as `current - panDelta`
- *   (which, between gestures where panDelta is 0, is exactly the spec's
- *   "base captured at pan begin" + `translationX`, drift-free) and re-adds
- *   the fresh translation. Both write the full composed transform, clamped by
- *   `boundedTranslate`, so simultaneous pinch+pan and pinch-then-pan both stay
- *   consistent. `panDelta` is zeroed when the pan finalizes unless the pinch
- *   is still active (one finger lifting mid-pinch must not drop the pan).
+ * GESTURE COMPOSITION (pinch + pan running together) — unchanged from round 1:
+ *   `panDelta` holds the live pan translation. The pinch handler computes the
+ *   focal transform from its begin-captured base and adds `panDelta`; the pan
+ *   handler derives its base as `current − panDelta` (== the spec's
+ *   begin-captured base between gestures, drift-free) and re-adds the fresh
+ *   translation. Both write the full composed transform through
+ *   `boundedTranslate`. `panDelta` is zeroed when the pan finalizes unless the
+ *   pinch is still active (one finger lifting mid-pinch must not drop the pan).
  *
  * DOUBLE-TAP RESET: `Animated.parallel` of three `Animated.timing`s with
- * `useNativeDriver: true` back to identity; the JS mirror (`current`) is set
- * to identity immediately so a gesture starting mid-animation captures the
- * identity base (a tiny visual jump is possible in that rare race — the
- * in-flight animation is stopped on the next gesture begin).
+ * `useNativeDriver: true` back to identity (compensated identity == plain
+ * identity, c·(1−1) = 0); the JS mirror snaps to identity immediately and
+ * zoomed=false is reported at once. An in-flight animation is stopped on the
+ * next gesture begin.
  *
  * WEB: RNGH's web support for this hook/detector combination is limited in
  * this stack — the wrapper is guarded with `Platform.OS !== "web"` and renders
@@ -80,12 +81,8 @@
  * MarkdownViewer's `removeClippedSubviews={!hasMermaidFence}` prop — forcing
  * it off while zoomed (or permanently) is the known workaround.
  */
-import React, { useCallback, useRef } from "react";
-import {
-  Animated,
-  LayoutChangeEvent,
-  Platform,
-} from "react-native";
+import React, { useCallback, useRef, useState } from "react";
+import { Animated, LayoutChangeEvent, Platform } from "react-native";
 import {
   GestureDetector,
   usePanGesture,
@@ -97,30 +94,58 @@ import {
 import {
   boundedTranslate,
   clampScale,
+  compensateForCenterOrigin,
   focalZoomUpdate,
 } from "@/domain";
 
 /** Duration of the double-tap reset-to-identity animation (ms). */
 const RESET_DURATION_MS = 250;
 
+/**
+ * Hysteresis thresholds for the zoomed state (component-level UX policy):
+ * zoomed becomes true above 1.01 and false at (or below) 1 — the dead band
+ * (1, 1.01] keeps the previous state, so microscopic scale changes can't flap
+ * scrollEnabled/`enabled` back and forth.
+ */
+const ZOOM_ACTIVE_THRESHOLD = 1.01;
+
+/** Structural subset of the RNGH pan update event used by the shared handler. */
+type PanTranslation = { translationX: number; translationY: number };
+
 interface ZoomableViewProps {
   /** The document ScrollView (and everything inside it). */
   children: React.ReactNode;
+  /**
+   * Called ONLY at zoomed-state transitions (never per frame): true when the
+   * canvas becomes zoomed, false when it returns to identity (including the
+   * double-tap reset). MarkdownViewer uses it to toggle the ScrollView's
+   * `scrollEnabled`.
+   */
+  onZoomedChange?: (zoomed: boolean) => void;
 }
 
-export default function ZoomableView({ children }: ZoomableViewProps) {
-  // Animated transform values — written with the NATIVE driver.
+export default function ZoomableView({
+  children,
+  onZoomedChange,
+}: ZoomableViewProps) {
+  // Animated transform values — written with the NATIVE driver. txAnim/tyAnim
+  // hold the CENTER-ORIGIN-COMPENSATED translate (see header); scaleAnim the
+  // raw scale.
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const txAnim = useRef(new Animated.Value(0)).current;
   const tyAnim = useRef(new Animated.Value(0)).current;
 
-  // JS mirror of the current transform. This is the source of truth every
-  // gesture base is captured from (reading values back from native-driven
-  // Animated.Values is unreliable, and a setState per gesture frame would
-  // re-render the whole document tree — refs keep this component silent).
+  // JS mirror of the current transform IN THE DOMAIN MODEL (uncompensated).
+  // Source of truth every gesture base is captured from (reading values back
+  // from native-driven Animated.Values is unreliable, and a setState per
+  // gesture frame would re-render the whole document tree — refs keep this
+  // component silent).
   const current = useRef({ scale: 1, tx: 0, ty: 0 }).current;
   // Viewport size (untransformed layout size) for boundedTranslate.
   const viewport = useRef({ w: 0, h: 0 }).current;
+  // Viewport center — the compensation center (inner view fills the outer,
+  // so its center == this).
+  const center = useRef({ x: 0, y: 0 }).current;
   // Pinch base captured at gesture begin + the captured centroid. The
   // centroid data only exists from activation onward (Android's native pinch
   // handler resets its scale to 1.0 exactly at activation and reports
@@ -134,31 +159,64 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
     cy: 0,
     captured: false,
   }).current;
-  // Live two-finger pan translation (0 between gestures — see composition
-  // notes in the header).
+  // Live pan translation (0 between gestures — see composition notes above).
   const panDelta = useRef({ x: 0, y: 0 }).current;
   const pinchActive = useRef(false);
   const panActive = useRef(false);
   const resetAnim = useRef<Animated.CompositeAnimation | null>(null);
+
+  // Zoomed state — drives the pan gestures' `enabled` configs (lightweight:
+  // changes only at zoom transitions) and is reported to MarkdownViewer.
+  const [zoomed, setZoomed] = useState(false);
+  const reportedZoomed = useRef(false);
+  const onZoomedChangeRef = useRef(onZoomedChange);
+  onZoomedChangeRef.current = onZoomedChange;
+
+  /** Report zoomed-state transitions with hysteresis (never per frame). */
+  const reportZoomed = useCallback((scale: number) => {
+    let next = reportedZoomed.current;
+    if (scale > ZOOM_ACTIVE_THRESHOLD) {
+      next = true;
+    } else if (scale <= 1) {
+      next = false;
+    }
+    if (next === reportedZoomed.current) return;
+    reportedZoomed.current = next;
+    setZoomed(next);
+    onZoomedChangeRef.current?.(next);
+  }, []);
 
   const write = useCallback(
     (scale: number, tx: number, ty: number) => {
       current.scale = scale;
       current.tx = tx;
       current.ty = ty;
+      // Compensate for the inner view's center-origin scale: the outer
+      // translate must pre-add c*(k−1) per axis so the rendered canvas
+      // follows the domain model `screen = k*q + t`.
+      const comp = compensateForCenterOrigin(tx, ty, scale, center.x, center.y);
       scaleAnim.setValue(scale);
-      txAnim.setValue(tx);
-      tyAnim.setValue(ty);
+      txAnim.setValue(comp.x);
+      tyAnim.setValue(comp.y);
     },
-    [current, scaleAnim, txAnim, tyAnim],
+    [current, scaleAnim, txAnim, tyAnim, center],
   );
 
   const handleLayout = useCallback(
     (e: LayoutChangeEvent) => {
       viewport.w = e.nativeEvent.layout.width;
       viewport.h = e.nativeEvent.layout.height;
+      const cx = viewport.w / 2;
+      const cy = viewport.h / 2;
+      if (center.x !== cx || center.y !== cy) {
+        center.x = cx;
+        center.y = cy;
+        // Re-compensate the current transform against the new center (e.g.
+        // rotation while zoomed) — no React state involved.
+        write(current.scale, current.tx, current.ty);
+      }
     },
-    [viewport],
+    [viewport, center, write, current],
   );
 
   // ---------------------------------------------------------------- pinch
@@ -175,6 +233,8 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
       pinchBase.ty = current.ty;
       pinchBase.captured = false;
       pinchActive.current = true;
+      // Sync the zoomed state at begin (spec: "pinch begin when base > 1").
+      reportZoomed(current.scale);
     },
     onActivate: (e) => {
       pinchBase.cx = e.focalX;
@@ -197,7 +257,8 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
         { x: pinchBase.cx, y: pinchBase.cy },
         nextScale,
       );
-      // Compose with the live two-finger pan translation, then bound.
+      // Compose with the live pan translation, then bound (horizontal
+      // coverage clamp + vertical margin bound).
       const composed = boundedTranslate(
         next.tx + panDelta.x,
         next.ty + panDelta.y,
@@ -206,6 +267,8 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
         viewport.h,
       );
       write(next.scale, composed.x, composed.y);
+      // Transition-only zoomed-state reporting (hysteresis inside).
+      reportZoomed(nextScale);
     },
     onFinalize: () => {
       pinchActive.current = false;
@@ -217,23 +280,26 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
         panDelta.x = 0;
         panDelta.y = 0;
       }
+      // Spec: "pinch finalize when back to 1" → report the settled state.
+      reportZoomed(current.scale);
     },
   });
 
   // ------------------------------------------------------------------ pan
-  const pan = usePanGesture({
-    // TWO-finger pan only: a one-finger drag never activates this handler,
-    // so normal document scrolling is untouched (minPointers: 2).
-    minPointers: 2,
-    disableReanimated: true,
-    onBegin: () => {
-      resetAnim.current?.stop();
-      resetAnim.current = null;
-      panActive.current = true;
-    },
-    onUpdate: (e) => {
+  // Shared logic for BOTH pan gestures (mutually exclusive via `enabled`, so
+  // they are never active at the same time and the shared `panDelta`/refs are
+  // safe).
+  const handlePanBegin = useCallback(() => {
+    resetAnim.current?.stop();
+    resetAnim.current = null;
+    panActive.current = true;
+    reportZoomed(current.scale);
+  }, [current, reportZoomed]);
+
+  const handlePanUpdate = useCallback(
+    (e: PanTranslation) => {
       // Spec: incremental from the base captured at gesture begin, drift-free.
-      // Between gestures panDelta is 0, so `current - panDelta` IS the base
+      // Between gestures panDelta is 0, so `current − panDelta` IS the base
       // captured at pan begin. During a simultaneous pinch, `current` already
       // includes the previous panDelta, so subtracting it isolates the pinch's
       // focal translate before re-adding the fresh (cumulative) translation —
@@ -253,16 +319,47 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
       panDelta.y = composed.y - baseTy;
       write(current.scale, composed.x, composed.y);
     },
-    onFinalize: () => {
-      panActive.current = false;
-      // Bake the translation into the absolute state (every write already
-      // stored the composed value in `current`) and clear the live delta —
-      // unless the pinch is still active (see the pinch onFinalize note).
-      if (!pinchActive.current) {
-        panDelta.x = 0;
-        panDelta.y = 0;
-      }
-    },
+    [current, panDelta, viewport, write],
+  );
+
+  const handlePanFinalize = useCallback(() => {
+    panActive.current = false;
+    // Bake the translation into the absolute state (every write already
+    // stored the composed value in `current`) and clear the live delta —
+    // unless the pinch is still active (see the pinch onFinalize note).
+    if (!pinchActive.current) {
+      panDelta.x = 0;
+      panDelta.y = 0;
+    }
+    // Spec: "pan finalize" → re-sync the zoomed state (scale unchanged, but
+    // this is a transition checkpoint).
+    reportZoomed(current.scale);
+  }, [current, panDelta, pinchActive, reportZoomed]);
+
+  // Two-finger pan — active ONLY while NOT zoomed (round-1 behavior). At
+  // identity minPointers: 2 means a one-finger drag never activates it, so
+  // normal document scrolling is untouched.
+  const panTwoFinger = usePanGesture({
+    minPointers: 2,
+    enabled: !zoomed,
+    disableReanimated: true,
+    onBegin: handlePanBegin,
+    onUpdate: handlePanUpdate,
+    onFinalize: handlePanFinalize,
+  });
+
+  // One-finger pan — active ONLY while zoomed (scrollEnabled=false meanwhile,
+  // so there is no vertical conflict). `enabled: false` at identity makes it
+  // impossible to compete with document scrolling. With 2+ fingers down while
+  // zoomed it tracks the last pointer — the same feel as the round-1
+  // two-finger pan (averageTouches defaults to false on Android).
+  const panOneFinger = usePanGesture({
+    minPointers: 1,
+    enabled: zoomed,
+    disableReanimated: true,
+    onBegin: handlePanBegin,
+    onUpdate: handlePanUpdate,
+    onFinalize: handlePanFinalize,
   });
 
   // ------------------------------------------------------------ double-tap
@@ -279,6 +376,9 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
       panDelta.x = 0;
       panDelta.y = 0;
       pinchBase.captured = false;
+      // Spec: "double-tap reset sets zoomed=false immediately" (scale 1 →
+      // hysteresis reports false at once, driving scrollEnabled back on).
+      reportZoomed(1);
       const anim = Animated.parallel([
         Animated.timing(scaleAnim, {
           toValue: 1,
@@ -303,7 +403,12 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
     },
   });
 
-  const zoomGesture = useSimultaneousGestures(pinch, pan, tap);
+  const zoomGesture = useSimultaneousGestures(
+    pinch,
+    panTwoFinger,
+    panOneFinger,
+    tap,
+  );
 
   // Web guard: RNGH's web support for this hook/detector combination is
   // limited in this stack — render plain children on web (no zoom gestures).
@@ -313,27 +418,29 @@ export default function ZoomableView({ children }: ZoomableViewProps) {
 
   return (
     <GestureDetector gesture={zoomGesture}>
+      {/* OUTER: origin-independent translate, compensated for the inner
+          view's center-origin scale. collapsable={false} keeps this a real
+          native view so its transform layer is never merged into the parent. */}
       <Animated.View
+        collapsable={false}
         style={{
           flex: 1,
-          // Scale around the TOP-LEFT so the rendered canvas is exactly
-          // `screen = scale * q + translate` — the coordinate model the
-          // domain focal-zoom math assumes (RN's default origin is "center",
-          // which would add a ~(1 - k) * center/2 drift to the plain
-          // formula; see report.md).
-          transformOrigin: "left top",
-          // Translate first in the array = applied last to the point (CSS
-          // semantics): translate values stay in unscaled screen px at any
-          // zoom, matching the pan/focal math.
-          transform: [
-            { translateX: txAnim },
-            { translateY: tyAnim },
-            { scale: scaleAnim },
-          ],
+          transform: [{ translateX: txAnim }, { translateY: tyAnim }],
         }}
         onLayout={handleLayout}
       >
-        {children}
+        {/* INNER: scale around the view's DEFAULT center origin (stable —
+            no transformOrigin reliance; see header). Its center == viewport
+            center == the compensation center captured by onLayout. */}
+        <Animated.View
+          collapsable={false}
+          style={{
+            flex: 1,
+            transform: [{ scale: scaleAnim }],
+          }}
+        >
+          {children}
+        </Animated.View>
       </Animated.View>
     </GestureDetector>
   );

@@ -49,7 +49,8 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - LaTeX math formula rendering: block math `$$…$$` / `\[…\]` renders as centered, horizontally scrollable native SVG vectors; inline math `$…$` / `\(…\)` flows inline with text in wrapping paragraphs, headings and list items — fully offline via the bundled `mathjax-full` engine (TeX input → SVG output, no font files), theme-aware (light/dark), with graceful fallback to the raw LaTeX source + error message on parse failure
 - Native raw/inline HTML rendering: GitHub-style HTML in markdown (e.g. `<p align>`, `<br>`, `<b>/<i>/<code>/<sub>/<sup>/<span>`, `<a href>`, `<img>`, `<h1..h6>`, lists, `<details>`/`<summary>` collapsibles, and inline `<svg>`) is parsed, sanitized, and mapped to real React Native components (theme-aware) instead of showing as literal tags — so patterns like `### Flowchart [ <a>docs</a> - <a>live editor</a> ]` render with working tappable anchors. Images and badges load reliably (SVG via `react-native-svg`, raster with a visible error placeholder instead of an endless spinner), shields.io/GitHub badges are tappable, and `<details>`/`<summary>` is a real collapsible with the summary acting as the clickable header
 - GitHub-style `:emoji:` shortcodes (e.g. `:trophy:` → 🏆, `:rocket:` → 🚀) are replaced with their Unicode emoji in rendered text, while code blocks and URLs are left untouched
-- Two-finger pinch zoom on the document: pinch = focal zoom around the pinch centroid (scale clamped to 1–4×), two-finger pan = move the zoomed canvas (bounded so content can't be flung off-screen), double-tap = animate back to identity; one-finger document scrolling is unchanged (zero gesture conflicts)
+- Two-finger pinch zoom on the document: pinch = focal zoom around the pinch centroid (scale clamped to 1–4×, the zoomed canvas always covers the viewport horizontally — no edge escape), two-finger pan while not zoomed / one-finger pan while zoomed = move the canvas (bounded; document scrolling off while zoomed, untouched at identity), double-tap = animate back to identity
+- Formula loading indicator: while a heavy document's staggered LaTeX formula mounts are still pending, a small top-left spinner (never blocks gestures) shows and disappears when everything is loaded
 - In-document anchor links: tapping a Table-of-Contents link such as `[Features](#features)` scrolls the view to the matching heading (GitHub-style slugs); external `http(s)`/`mailto` links still open in the browser
 - Dark/Light/Auto theme mode with persistent preferences via AsyncStorage
 - Responsive layout that adapts to different screen sizes and orientations
@@ -121,7 +122,7 @@ Markdown/
 │   │
 │   ├── presentation/                # UI layer
 │   │   ├── screens/                 # ViewerScreen, ErrorScreen, PickerScreen
-│   │   ├── components/              # ThemeToggle, LoadingScreen, ZoomableView (pinch-zoom wrapper), markdown/ (MarkdownViewer, MermaidDiagram, LatexFormula, mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
+│   │   ├── components/              # ThemeToggle, LoadingScreen, ZoomableView (pinch-zoom wrapper), markdown/ (MarkdownViewer, MermaidDiagram, LatexFormula, formulaLoadRegistry (+ .test.ts), mermaidSource.generated.ts, html/: HtmlRenderer, Collapsible, MarkdownImage, HtmlImage, HtmlSvg)
 │   │   ├── hooks/                   # useTheme, useFileIntents, useBackToPickerHandler, usePickFile
 │   │   ├── state/                   # Zustand stores: markdownStore, themeStore (delegate I/O to use-cases)
 │   │   └── theme/                   # palettes.ts (dark/light color schemes)
@@ -254,28 +255,50 @@ which adds an `Animated.View` transform (translate + scale) around it; the
 untouched, and the floating scroll-to-top / theme toggles stay outside the
 zoomable canvas.
 
-| Gesture           | Action                                                                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Pinch (2 fingers) | Focal zoom around the pinch centroid — the content point under the centroid stays fixed. Scale clamped to **[1, 4]**.                     |
-| Two-finger pan    | Move the zoomed canvas; bounded so at least a 48 px strip of content always stays visible.                                               |
-| Double-tap        | Animate back to identity (scale 1, translate 0).                                                                                          |
-| One finger        | **Unchanged** — normal document scrolling. The pan/pinch handlers require two pointers, so they never activate during a one-finger scroll (no `scrollEnabled` toggling — zero gesture conflicts by design). |
+| Gesture                        | Action                                                                                                                                  |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Pinch (2 fingers)              | Focal zoom around the pinch centroid — the content point under the centroid stays fixed. Scale clamped to **[1, 4]**.                     |
+| Two-finger pan (not zoomed)    | Move the canvas; bounded (vertical margin bound). At identity a one-finger drag never activates it, so document scrolling is untouched.   |
+| One-finger pan (while zoomed)  | Move the zoomed canvas in ALL directions. The document ScrollView's `scrollEnabled` is false meanwhile (toggled at zoom transitions only), so there is no vertical conflict; at identity the pan is disabled and can never compete with scrolling. |
+| Double-tap                     | Animate back to identity (scale 1, translate 0) and re-enable scrolling immediately.                                                      |
+| One finger (not zoomed)        | **Unchanged** — normal document scrolling (zero gesture conflicts by design).                                                            |
+
+**Horizontal coverage guarantee**: when zoomed, the canvas always covers the
+viewport horizontally — the translate is clamped to
+`tx ∈ [−(k−1)·W, 0]` (forced `0` at identity), so no gap can ever open at the
+left/right edge (the "document escapes the edge" device bug). The vertical axis
+keeps the margin bound (≥ 48 px strip visible).
 
 **How it works**: the pure zoom math lives in
 [`zoom.ts`](src/domain/services/zoom.ts) (unit-tested in
 [`zoom.test.ts`](src/domain/services/zoom.test.ts)): `clampScale` ([1, 4]),
 `focalZoomUpdate` (`t₁ = c − (c − t₀)·(k₁/k₀)` — keeps the content point under
-the centroid fixed), `boundedTranslate` (per-axis overlap bound
-`t ∈ [margin − k·V, V − margin]`, margin default 48 px) and `resetTransform`.
-The component captures base values at gesture begin (pinch: scale/translate +
-centroid; pan: translate) so updates are incremental and drift-free, and
-composes simultaneous pinch + pan additively. The animated view pins
-`transformOrigin: "left top"`, so RN renders the canvas as
-`screen = scale·q + translate` — exactly the coordinate model the focal formula
-assumes (RN's default origin is *center*, which would add a
-`(1 − k)·center/2` drift). A `GestureHandlerRootView` is mounted at the app
-root ([`App.tsx`](src/app/App.tsx)) — RNGH v3 requires it above every
+the centroid fixed), `boundedTranslate` (horizontal coverage clamp + vertical
+margin bound), `compensateForCenterOrigin`/`uncompensateForCenterOrigin`
+(origin-compensation round-trip) and `resetTransform`. The component captures
+base values at gesture begin (pinch: scale/translate + centroid; pan:
+translate) so updates are incremental and drift-free, and composes
+simultaneous pinch + pan additively.
+
+**Origin-independent rendering** (device-feedback fix): instead of relying on
+`transformOrigin: "left top"` (uncertain on Android), the canvas is a nested
+composition — an OUTER `Animated.View` translates (origin-independent) around
+an INNER `Animated.View` that scales around its DEFAULT CENTER origin (stable).
+The outer translate is compensated by `center·(k−1)` per axis (pure,
+unit-tested math), so the rendered canvas follows the domain model
+`screen = scale·q + translate` exactly. The two pan gestures (two-finger /
+one-finger) are mutually exclusive via RNGH v3's per-gesture `enabled` option,
+toggled from lightweight state at zoom transitions only. A
+`GestureHandlerRootView` is mounted at the app root
+([`App.tsx`](src/app/App.tsx)) — RNGH v3 requires it above every
 `GestureDetector` on native.
+
+**Formula loading indicator**: heavy documents mount their LaTeX formulas in
+staggered chunks after first paint; while any formula is still pending its
+native mount, a small spinner (top-left of the viewer,
+`pointerEvents="none"`, testID `formula-loading`) shows via a tiny observable
+([`formulaLoadRegistry.ts`](src/presentation/components/markdown/formulaLoadRegistry.ts),
+consumed with `useSyncExternalStore`) and disappears when the last chunk mounts.
 
 **Limitations**:
 
@@ -286,6 +309,9 @@ root ([`App.tsx`](src/app/App.tsx)) — RNGH v3 requires it above every
   caveats — ScrollView coexistence, `removeClippedSubviews` under a transformed
   parent, nested horizontal ScrollViews inside the zoomed canvas, double-tap vs
   link taps — are recorded in [report.md](report.md).
+- **Zoomed-state re-renders**: toggling `scrollEnabled` re-renders the document
+  tree once per zoom TRANSITION (start/end of zoom, double-tap) — never per
+  gesture frame.
 
 ## Dependencies
 

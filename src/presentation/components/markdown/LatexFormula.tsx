@@ -39,6 +39,7 @@ import { SvgXml } from "react-native-svg";
 
 import { computeFormulaSize, renderLatexSvg } from "@/domain";
 import { useTheme } from "@/presentation/hooks/useTheme";
+import { formulaLoadRegistry } from "./formulaLoadRegistry";
 
 interface LatexFormulaProps {
   /** Raw LaTeX source (delimiters stripped by the markdown-it rules). */
@@ -89,6 +90,20 @@ function LatexFormula({
     "svg" in result
       ? computeFormulaSize(result.svg, displayMode, fontSize)
       : null;
+
+  // FORMULA LOADING INDICATOR: register as "pending" while the staggered
+  // mount below hasn't flipped yet. The returned settle function fires on the
+  // mount flip (effect cleanup when `mounted` turns true) or on unmount while
+  // still pending — and it is idempotent, so React 19 StrictMode's double
+  // effect invocation nets exactly one registration. Error fallbacks render
+  // immediately and are NEVER registered (condition mirrors the error branch
+  // below exactly).
+  useEffect(() => {
+    if ("error" in result || size === null) return;
+    if (mounted) return;
+    const settle = formulaLoadRegistry.register();
+    return settle;
+  }, [mounted, result, size]);
 
   // Error fallback (parse error — or the defensive no-viewBox case): raw
   // source + message, mirroring MermaidDiagram's error UX.

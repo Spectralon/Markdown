@@ -11,8 +11,10 @@ import { describe, it, expect } from "@jest/globals";
 import {
   boundedTranslate,
   clampScale,
+  compensateForCenterOrigin,
   focalZoomUpdate,
   resetTransform,
+  uncompensateForCenterOrigin,
   ZOOM_DEFAULT_EDGE_MARGIN,
   ZOOM_MAX_SCALE,
   ZOOM_MIN_SCALE,
@@ -151,45 +153,81 @@ describe("boundedTranslate", () => {
   });
 
   it("keeps any in-range translate untouched", () => {
-    // k=2: allowed x range is [MARGIN - 2W, W - MARGIN] = [-750, 350].
-    expect(boundedTranslate(100, -200, 2, W, H, MARGIN)).toEqual({
-      x: 100,
+    // k=2: allowed x range is [-(k-1)W, 0] = [-400, 0] (coverage clamp);
+    // allowed y range is [MARGIN - kH, H - MARGIN] = [-1550, 750].
+    expect(boundedTranslate(-100, -200, 2, W, H, MARGIN)).toEqual({
+      x: -100,
       y: -200,
     });
   });
 
-  it("clamps an over-pan to the right/bottom margin strip", () => {
-    const result = boundedTranslate(10000, 10000, 1, W, H, MARGIN);
-    // Visible strip on the far edge is exactly `MARGIN` wide:
-    // content left edge pinned to W - MARGIN.
-    expect(result.x).toBeCloseTo(W - MARGIN);
-    expect(result.y).toBeCloseTo(H - MARGIN);
+  it("HORIZONTAL: never lets the zoomed canvas escape an edge (coverage clamp)", () => {
+    // Device-tested bug: the old margin-based horizontal bound allowed a gap
+    // at the left/right edge ("документ убегает за пределы левой и правой
+    // границы"). The scaled canvas (width k*W) must ALWAYS cover [0, W].
+    for (const k of [1.5, 2, 4]) {
+      const lo = -(k - 1) * W;
+      const hi = 0;
+      // Over-pan right → left edge of content pinned to viewport left (tx 0).
+      expect(boundedTranslate(10000, 0, k, W, H, MARGIN).x).toBeCloseTo(hi);
+      // Over-pan left → right edge of content pinned to viewport right.
+      expect(boundedTranslate(-10000, 0, k, W, H, MARGIN).x).toBeCloseTo(lo);
+      // Coverage property at both clamped edges: content [tx, tx + k*W]
+      // covers the viewport [0, W].
+      for (const tx of [lo, hi]) {
+        expect(tx).toBeLessThanOrEqual(0);
+        expect(tx + k * W).toBeGreaterThanOrEqual(W);
+      }
+    }
   });
 
-  it("clamps an over-pan to the left/top margin strip", () => {
-    const result = boundedTranslate(-10000, -10000, 1, W, H, MARGIN);
-    // Content right edge pinned to MARGIN.
-    expect(result.x).toBeCloseTo(MARGIN - 1 * W);
-    expect(result.y).toBeCloseTo(MARGIN - 1 * H);
+  it("HORIZONTAL: forces tx = 0 at identity regardless of input", () => {
+    // The coverage range collapses to [0, 0] at k = 1.
+    expect(boundedTranslate(50, 0, 1, W, H, MARGIN).x).toBe(0);
+    expect(boundedTranslate(-50, 0, 1, W, H, MARGIN).x).toBe(0);
+    expect(boundedTranslate(10000, 0, 1, W, H, MARGIN).x).toBe(0);
   });
 
-  it("widens the pan range with the zoom scale", () => {
-    const k = 2;
-    const result = boundedTranslate(-10000, -10000, k, W, H, MARGIN);
-    expect(result.x).toBeCloseTo(MARGIN - k * W);
-    expect(result.y).toBeCloseTo(MARGIN - k * H);
+  it("HORIZONTAL: the coverage range widens with the zoom scale", () => {
+    expect(boundedTranslate(-10000, 0, 2, W, H, MARGIN).x).toBeCloseTo(-1 * W);
+    expect(boundedTranslate(-10000, 0, 3, W, H, MARGIN).x).toBeCloseTo(-2 * W);
+    expect(boundedTranslate(-10000, 0, 4, W, H, MARGIN).x).toBeCloseTo(-3 * W);
   });
 
-  it("honours a custom margin", () => {
-    const result = boundedTranslate(10000, 0, 1, W, H, 100);
-    expect(result.x).toBeCloseTo(W - 100);
+  it("VERTICAL: keeps the margin-strip behavior unchanged", () => {
+    // Over-pan down → content top edge pinned to H - MARGIN (bottom strip).
+    expect(boundedTranslate(0, 10000, 1, W, H, MARGIN).y).toBeCloseTo(
+      H - MARGIN,
+    );
+    // Over-pan up → content bottom edge pinned to MARGIN (top strip).
+    expect(boundedTranslate(0, -10000, 1, W, H, MARGIN).y).toBeCloseTo(
+      MARGIN - 1 * H,
+    );
+    // k=2 widens the vertical range.
+    expect(boundedTranslate(0, -10000, 2, W, H, MARGIN).y).toBeCloseTo(
+      MARGIN - 2 * H,
+    );
+  });
+
+  it("honours a custom margin (vertical axis only)", () => {
+    const result = boundedTranslate(0, 10000, 1, W, H, 100);
+    expect(result.y).toBeCloseTo(H - 100);
+    // The margin never affects the horizontal axis.
+    expect(boundedTranslate(10000, 0, 2, W, H, 100).x).toBe(0);
   });
 
   it("defaults the margin to ZOOM_DEFAULT_EDGE_MARGIN", () => {
-    const withDefault = boundedTranslate(10000, 0, 1, W, H);
-    const explicit = boundedTranslate(10000, 0, 1, W, H, ZOOM_DEFAULT_EDGE_MARGIN);
+    const withDefault = boundedTranslate(0, 10000, 1, W, H);
+    const explicit = boundedTranslate(
+      0,
+      10000,
+      1,
+      W,
+      H,
+      ZOOM_DEFAULT_EDGE_MARGIN,
+    );
     expect(withDefault).toEqual(explicit);
-    expect(withDefault.x).toBeCloseTo(W - ZOOM_DEFAULT_EDGE_MARGIN);
+    expect(withDefault.y).toBeCloseTo(H - ZOOM_DEFAULT_EDGE_MARGIN);
   });
 
   it("degenerates to identity for a zero viewport", () => {
@@ -207,6 +245,73 @@ describe("boundedTranslate", () => {
     expect(
       boundedTranslate(0, 0, 1, Number.POSITIVE_INFINITY, H, MARGIN),
     ).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("compensateForCenterOrigin", () => {
+  it("adds c*(k-1) per axis (outer-translate compensation)", () => {
+    // Inner center-origin scale renders screen = c + k(q - c); with outer
+    // translate t we want screen = k*q + tx  ⇒  t = tx + c*(k - 1).
+    expect(
+      compensateForCenterOrigin(-50, -100, 2, 200, 400),
+    ).toEqual({ x: -50 + 200 * 1, y: -100 + 400 * 1 });
+    expect(compensateForCenterOrigin(10, 20, 4, 100, 50)).toEqual({
+      x: 10 + 100 * 3,
+      y: 20 + 50 * 3,
+    });
+  });
+
+  it("is a no-op at identity scale (k = 1)", () => {
+    expect(compensateForCenterOrigin(15, -25, 1, 200, 400)).toEqual({
+      x: 15,
+      y: -25,
+    });
+  });
+
+  it("inverse round-trips exactly", () => {
+    const cases: Array<[number, number, number, number, number]> = [
+      [-50, -100, 2, 200, 400],
+      [0, 0, 4, 375, 812],
+      [123.456, -789.012, 1.5, 0, 0],
+      [-333, 777, 3.75, 1024, 768],
+    ];
+    for (const [tx, ty, k, cx, cy] of cases) {
+      const comp = compensateForCenterOrigin(tx, ty, k, cx, cy);
+      const back = uncompensateForCenterOrigin(comp.x, comp.y, k, cx, cy);
+      expect(back.x).toBeCloseTo(tx);
+      expect(back.y).toBeCloseTo(ty);
+    }
+  });
+
+  it("INVERSE SANITY: the composed render maps q to k*q + t exactly", () => {
+    // Outer translate (compensated) ∘ inner center-origin scale must render a
+    // content point q at exactly k*q + t — the domain coordinate model:
+    //   screen(q) = c + k*(q - c) + tComp,  tComp = t + c*(k - 1)
+    //             = k*q + t.
+    const t = { x: -137, y: 246 };
+    const k = 2.5;
+    const c = { x: 193, y: 411 };
+    const q = { x: 57, y: 623 };
+    const tComp = compensateForCenterOrigin(t.x, t.y, k, c.x, c.y);
+    const screen = {
+      x: c.x + k * (q.x - c.x) + tComp.x,
+      y: c.y + k * (q.y - c.y) + tComp.y,
+    };
+    expect(screen.x).toBeCloseTo(k * q.x + t.x);
+    expect(screen.y).toBeCloseTo(k * q.y + t.y);
+  });
+
+  it("passes non-finite inputs through unchanged (keeps values finite)", () => {
+    // The NaN axis passes through; the finite axis still compensates
+    // (y: 5 + 100*(2-1) = 105 / x: 5 - 100*(2-1) = -95).
+    expect(compensateForCenterOrigin(Number.NaN, 5, 2, 100, 100)).toEqual({
+      x: Number.NaN,
+      y: 105,
+    });
+    expect(uncompensateForCenterOrigin(5, Number.NaN, 2, 100, 100)).toEqual({
+      x: -95,
+      y: Number.NaN,
+    });
   });
 });
 
