@@ -111,6 +111,10 @@
   when `maxWidth` is passed (LatexFormula measures the block wrapper via onLayout).
   Lesson: never fix the rendered height of a math formula — MathJax already sizes it
   correctly; only cap and fit.
+- **Windows PowerShell 5.1 (`powershell.exe -File …`) litters the cwd**: it creates
+  `Microsoft\Windows\PowerShell\ModuleAnalysisCache\` and a stray 0-byte `cmake` file in the
+  working directory of every script run (seen twice in the repo root). Run helper scripts with
+  the pwsh 7 portable on PATH (`pwsh -File …`) instead; delete the artifacts if they appear.
 - **KaTeX has NO SVG output** (LaTeX feature, established 2026-12-21): katex's `output` option only
   accepts `"html" | "mathml" | "htmlAndMathml"` (its own type defs + katex.org/docs/options.html);
   `output:'svg'` silently falls back to HTML (verified by runtime probe on 0.19.1). KaTeX's internal
