@@ -56,7 +56,7 @@ A cross-platform mobile application built with Expo/React Native for viewing Mar
 - In-document anchor links: tapping a Table-of-Contents link such as `[Features](#features)` scrolls the view to the matching heading (GitHub-style slugs); external `http(s)`/`mailto` links still open in the browser
 - Dark/Light/Auto theme mode with persistent preferences via AsyncStorage
 - Responsive layout that adapts to different screen sizes and orientations
-- Automatic portrait/landscape rotation driven by the device sensors (gyroscope/accelerometer), honoring the system auto-rotate toggle; the layout uses safe-area insets on all edges so content clears side display cutouts and the navigation bar in landscape
+- Automatic portrait/landscape rotation driven by the device sensors (gyroscope/accelerometer), honoring the system auto-rotate toggle; the layout uses safe-area insets on all edges so content clears side display cutouts and the navigation bar in landscape. The reader's scroll position is preserved proportionally across rotation (`scrollRestoreOffset`): rotating widens the column and shortens the content, so the old pixel offset can fall past the end and blank the window — the relative position is re-applied against the new content height
 - Error handling with user-friendly error messages and retry option
 - Deep history support (app correctly handles cold starts and hot starts from file intents)
 - Loading screen shown on launch while probing for a pending file intent and while reading a file, so the "Select Markdown File" button never flashes before content resolves on a cold start
