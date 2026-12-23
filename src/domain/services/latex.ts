@@ -19,7 +19,8 @@
  *  - `stroke="currentColor"` / `fill="currentColor"` — resolves from the
  *    Svg `color` prop, so formulas are theme-aware for free,
  *  - `width`/`height` in `ex` units — IGNORED; sizing is driven by the
- *    viewBox aspect ratio + a target height per mode (see computeFormulaSize).
+ *    viewBox's natural 1000-units-per-em scale + a height cap per mode and an
+ *    optional width fit (see computeFormulaSize).
  *  - Parse errors do NOT throw: the container carries `data-mjx-error="…"`
  *    (verified for `\frac{1}`, `\foo`, `\begin{`), which extractSvgFromContainer
  *    turns into an `{ error }` result → code-styled fallback (mirrors the
@@ -232,22 +233,27 @@ export function parseSvgViewBox(svg: string): SvgViewBox | null {
 }
 
 /**
- * Target formula HEIGHT (px) per mode, as a factor of the body font size.
- * MathJax sizes its SVG in `ex` units; the native pipeline instead fixes the
- * height per mode and derives the width from the viewBox aspect ratio
- * (`width = height × viewBox.w / viewBox.h`). Factors were tuned against
- * MathJax's natural web rendering (inline `x^2` ≈ 2.7ex ≈ ~24px at 16px
- * body; display `\sum` ≈ 6.4ex ≈ ~56px) and kept inside the design budget
+ * Target formula HEIGHT CAP (px) per mode, as a factor of the body font size.
+ * The base size is MathJax's NATURAL size (see {@link computeFormulaSize});
+ * these factors only CAP it so a pathologically tall formula (huge nested
+ * fractions, `\sum` with limits) never dwarfs the column. They were tuned
+ * against MathJax's natural web rendering (inline `x^2` ≈ 2.7ex ≈ ~24px at
+ * 16px body; display `\sum` ≈ 6.4ex ≈ ~56px) and kept inside the design budget
  * (inline 1.5–1.9×, display 1.9–2.4× of body fontSize):
  *  - INLINE 1.7× (≈27px at fontSize 16) — slightly taller than the 24px line
  *    box, visually balanced next to 16px text in the wrapping row.
  *  - DISPLAY 2.4× (≈38px at fontSize 16) — top of the budget, closest to the
  *    natural display size without dominating the column.
- * Wide formulas are NOT clamped here — the block renderer wraps them in a
- * horizontal ScrollView (LatexFormula.tsx).
+ * Formulas wider than the available width are shrunk to fit by the caller via
+ * the optional `maxWidth` argument (device-tested fix: the old fixed-height
+ * model BLOWED UP short formulas ~2× and pushed wide ones past the column
+ * edge — "масштаб кривой" user report, 2026-12-23).
  */
 export const INLINE_HEIGHT_FACTOR = 1.7;
 export const DISPLAY_HEIGHT_FACTOR = 2.4;
+
+/** MathJax viewBox units per em — 1000 units = 1em of the body font. */
+const VIEWBOX_UNITS_PER_EM = 1000;
 
 export interface FormulaSize {
   width: number;
@@ -255,25 +261,49 @@ export interface FormulaSize {
 }
 
 /**
- * Compute the pixel size for one formula from its SVG's viewBox aspect
- * ratio. Returns null when the viewBox is missing/malformed (the component
- * then falls back to the error display — defensive; MathJax always emits a
- * viewBox for non-empty formulas).
+ * Compute the pixel size for one formula. Model (device-tested fix):
+ *
+ *  1. BASE = MathJax's NATURAL size in px: the viewBox is in 1000-units-per-em
+ *     space, so `natural = viewBox / 1000 * bodyFontSize` per axis. Cross-
+ *     checked against MathJax's own `ex`-unit width/height attributes on the
+ *     real corpus (1 ex ≈ 7 px at fontSize 16 — consistent on every formula).
+ *  2. HEIGHT CAP: the natural height is capped per mode
+ *     (INLINE/DISPLAY_HEIGHT_FACTOR × fontSize) — a cap, not a fixed height:
+ *     short formulas keep their natural (small) height instead of being blown
+ *     up to the cap (the "huge scale" half of the device bug).
+ *  3. WIDTH FIT: when `maxWidth` is given (the available column width, passed
+ *     by LatexFormula from the wrapper's onLayout), the formula is scaled
+ *     UNIFORMLY down so its width fits — never scaled up. Wide formulas used
+ *     to run past the column edge and get clipped (the "obrezannaya formula"
+ *     half of the device bug); the block renderer's horizontal ScrollView
+ *     remains only as a safety net.
+ *
+ * Returns null when the viewBox is missing/malformed (the component then falls
+ * back to the error display — defensive; MathJax always emits a viewBox for
+ * non-empty formulas).
  */
 export function computeFormulaSize(
   svg: string,
   displayMode: boolean,
   bodyFontSize: number,
+  maxWidth?: number,
 ): FormulaSize | null {
   const viewBox = parseSvgViewBox(svg);
   if (!viewBox) return null;
   const fontSize =
     Number.isFinite(bodyFontSize) && bodyFontSize > 0 ? bodyFontSize : 16;
-  const height =
-    Math.round(fontSize * (displayMode ? DISPLAY_HEIGHT_FACTOR : INLINE_HEIGHT_FACTOR) * 10) /
-    10;
-  const width = Math.round(height * (viewBox.width / viewBox.height) * 10) / 10;
-  if (!(width > 0)) return null;
+  const naturalW = (viewBox.width / VIEWBOX_UNITS_PER_EM) * fontSize;
+  const naturalH = (viewBox.height / VIEWBOX_UNITS_PER_EM) * fontSize;
+  if (!(naturalW > 0) || !(naturalH > 0)) return null;
+  const capH =
+    fontSize * (displayMode ? DISPLAY_HEIGHT_FACTOR : INLINE_HEIGHT_FACTOR);
+  let scale = Math.min(1, capH / naturalH);
+  if (maxWidth !== undefined && Number.isFinite(maxWidth) && maxWidth > 0) {
+    scale = Math.min(scale, maxWidth / naturalW);
+  }
+  const width = Math.round(naturalW * scale * 10) / 10;
+  const height = Math.round(naturalH * scale * 10) / 10;
+  if (!(width > 0) || !(height > 0)) return null;
   return { width, height };
 }
 

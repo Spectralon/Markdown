@@ -11,11 +11,16 @@
  *    strokes/fills with `currentColor`, which resolves natively from the
  *    `color` prop (theme-aware: dark/light just swap the prop value; the SVG
  *    string itself is theme-independent).
- *  - Sizing: fixed target height per mode (`INLINE_HEIGHT_FACTOR` 1.7× /
- *    `DISPLAY_HEIGHT_FACTOR` 2.4× of the body font size) with the width
- *    derived from the svg viewBox aspect ratio (`computeFormulaSize`).
- *    MathJax's own `ex`-unit width/height attributes are ignored (they are
- *    overridden by the explicit pixel props on SvgXml).
+ *  - Sizing: MathJax's NATURAL size (viewBox is 1000-units-per-em, so
+ *    `natural = viewBox / 1000 * fontSize` per axis), capped per mode
+ *    (`INLINE_HEIGHT_FACTOR` 1.7× / `DISPLAY_HEIGHT_FACTOR` 2.4× of the body
+ *    font size — a cap, not a fixed height) and, in BLOCK mode, shrunk
+ *    uniformly to fit the measured column width (`computeFormulaSize`'s
+ *    `maxWidth`, fed from the wrapper's onLayout). Device-tested fix: the old
+ *    fixed-height model blew short formulas up ~2× and pushed wide ones past
+ *    the column edge (clipped glyphs — "масштаб кривой" user report,
+ *    2026-12-23). MathJax's own `ex`-unit width/height attributes are ignored
+ *    (they are overridden by the explicit pixel props on SvgXml).
  *
  * Block mode: centered container; formulas wider than the available width
  * pan horizontally (the `minWidth: '100%'` inner View centers narrow
@@ -88,10 +93,25 @@ function LatexFormula({
     return () => clearTimeout(t);
   }, [index]);
 
-  const size =
-    "svg" in result
-      ? computeFormulaSize(result.svg, displayMode, fontSize)
-      : null;
+  // Measured available width for the BLOCK-mode width fit (computeFormulaSize
+  // `maxWidth`). Undefined until the wrapper's first layout — the first size
+  // pass then uses natural+cap only, and the layout callback refines it one
+  // frame later (a brief one-frame overshoot for wide formulas, imperceptible
+  // behind the staggered-mount placeholder). Inline mode never fits: an inline
+  // formula shares its line with text, so only the height cap applies.
+  const [availWidth, setAvailWidth] = useState<number | undefined>(undefined);
+  const handleBlockLayout = (e: { nativeEvent: { layout: { width: number } } }) => {
+    const w = e.nativeEvent.layout.width;
+    setAvailWidth((prev) => (prev !== undefined && Math.abs(prev - w) < 0.5 ? prev : w));
+  };
+
+  const size = useMemo(
+    () =>
+      "svg" in result
+        ? computeFormulaSize(result.svg, displayMode, fontSize, availWidth)
+        : null,
+    [result, displayMode, fontSize, availWidth],
+  );
 
   // FORMULA LOADING INDICATOR: register as "pending" while the staggered
   // mount below hasn't flipped yet. The returned settle function fires on the
@@ -146,6 +166,7 @@ function LatexFormula({
       <View
         testID={wrapperId}
         style={displayMode ? styles.blockWrapper : undefined}
+        onLayout={handleBlockLayout}
       >
         <Text style={[styles.code, { color }]} numberOfLines={1}>
           {latex.length > 48 ? latex.slice(0, 48) + "…" : latex}
@@ -156,7 +177,7 @@ function LatexFormula({
 
   if (displayMode) {
     return (
-      <View testID={wrapperId} style={styles.blockWrapper}>
+      <View testID={wrapperId} style={styles.blockWrapper} onLayout={handleBlockLayout}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           <View style={[styles.scrollContent, { minWidth: "100%" }]}>
             <SvgXml

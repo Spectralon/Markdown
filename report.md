@@ -100,6 +100,17 @@
   [−(k−1)·V, 0]` on BOTH axes (collapses to [0,0] at identity → origin always pinned);
   `ZOOM_DEFAULT_EDGE_MARGIN` removed. Regression test: "round-trip: zooming back to 1 lands exactly
   at the origin" in zoom.test.ts.
+- **Formula sizing: fixed-height × aspect model was wrong (user screenshot of the
+  205 KB real doc, 2026-12-23)**: short one-line display formulas (natural MathJax
+  height 17–21 px) were blown up to the fixed 38.4 px display height (~2×), and wide
+  ones (natural width 500–1400 px) ran past the column and got clipped. Probe
+  (`.tmp/latex-probe.cjs`, node + mathjax-full directly) proved the viewBox is
+  1000-units-per-em: `natural = viewBox / 1000 × fontSize` matches MathJax's own
+  `ex` attributes on every formula (1 ex ≈ 7 px at fontSize 16). New model in
+  `computeFormulaSize`: natural size, height capped per mode, uniform shrink-to-fit
+  when `maxWidth` is passed (LatexFormula measures the block wrapper via onLayout).
+  Lesson: never fix the rendered height of a math formula — MathJax already sizes it
+  correctly; only cap and fit.
 - **KaTeX has NO SVG output** (LaTeX feature, established 2026-12-21): katex's `output` option only
   accepts `"html" | "mathml" | "htmlAndMathml"` (its own type defs + katex.org/docs/options.html);
   `output:'svg'` silently falls back to HTML (verified by runtime probe on 0.19.1). KaTeX's internal

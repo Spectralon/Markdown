@@ -568,31 +568,76 @@ describe("parseSvgViewBox", () => {
 });
 
 describe("computeFormulaSize", () => {
-  const fakeSvg = '<svg viewBox="0 0 200 100">'; // aspect 2:1
+  // Realistic MathJax viewBox: 1000 units = 1 em → at fontSize 16 the natural
+  // size is viewBox/1000*16 (e.g. 8400x2000 → 134.4x32 px).
+  const fakeSvg = '<svg viewBox="0 -750 8400 2000">';
 
-  it("width = height × viewBox aspect; inline height = 1.7 × fontSize", () => {
-    const size = computeFormulaSize(fakeSvg, false, 16);
-    expect(size).toEqual({ width: 54.4, height: 27.2 }); // 16×1.7=27.2; ×2=54.4
-    expect(INLINE_HEIGHT_FACTOR).toBe(1.7);
+  it("uses MathJax's natural size when under the mode cap (display)", () => {
+    // natural 134.4x32 < cap 38.4 → scale 1. The OLD fixed-height model
+    // returned 76.8x38.4 (aspect-derived) — wrong in both axes.
+    expect(computeFormulaSize(fakeSvg, true, 16)).toEqual({
+      width: 134.4,
+      height: 32,
+    });
   });
 
-  it("display height = 2.4 × fontSize and is taller than inline", () => {
-    const display = computeFormulaSize(fakeSvg, true, 16);
-    const inline = computeFormulaSize(fakeSvg, false, 16);
-    expect(display).toEqual({ width: 76.8, height: 38.4 }); // 16×2.4=38.4; ×2
+  it("caps the height at the mode factor (inline cap 27.2)", () => {
+    // natural height 32 > inline cap 27.2 → uniform scale 0.85.
+    expect(computeFormulaSize(fakeSvg, false, 16)).toEqual({
+      width: 114.2,
+      height: 27.2,
+    });
+    expect(computeFormulaSize(fakeSvg, true, 16)?.height).toBe(32); // under cap
+    expect(INLINE_HEIGHT_FACTOR).toBe(1.7);
     expect(DISPLAY_HEIGHT_FACTOR).toBe(2.4);
-    if (display && inline) {
-      expect(display.height).toBeGreaterThan(inline.height);
-    }
+  });
+
+  it("does NOT blow up short formulas (device bug: 'huge scale')", () => {
+    // Real corpus formula `Qн(Tн.п) = Qн + 0.35` (viewBox 19800x1068):
+    // natural 316.8x17.1. The old fixed-38.4-height model rendered it at
+    // 711.8x38.4 — ~2x too tall and 2x too wide (clipped at the column edge).
+    const shortSvg = '<svg viewBox="0 -400 19800 1068">';
+    expect(computeFormulaSize(shortSvg, true, 16)).toEqual({
+      width: 316.8,
+      height: 17.1,
+    });
+  });
+
+  it("caps pathologically tall formulas at the display factor", () => {
+    // natural 16x96 → capped to 38.4 → uniform scale 0.4.
+    const tallSvg = '<svg viewBox="0 0 1000 6000">';
+    expect(computeFormulaSize(tallSvg, true, 16)).toEqual({
+      width: 6.4,
+      height: 38.4,
+    });
+  });
+
+  it("maxWidth shrinks wide formulas uniformly to fit (never up)", () => {
+    // natural 320x32; fit to 160 → scale 0.5 → 160x16.
+    const wideSvg = '<svg viewBox="0 0 20000 2000">';
+    expect(computeFormulaSize(wideSvg, true, 16, 160)).toEqual({
+      width: 160,
+      height: 16,
+    });
+    // A maxWidth ABOVE the natural width never enlarges.
+    expect(computeFormulaSize(wideSvg, true, 16, 5000)).toEqual({
+      width: 320,
+      height: 32,
+    });
+    // Without maxWidth the old (unclamped-width) behavior holds.
+    expect(computeFormulaSize(wideSvg, true, 16)).toEqual({
+      width: 320,
+      height: 32,
+    });
   });
 
   it("scales with fontSize and falls back to 16 for bad values", () => {
-    expect(computeFormulaSize(fakeSvg, false, 32)).toEqual({
-      width: 108.8,
-      height: 54.4,
+    expect(computeFormulaSize(fakeSvg, true, 32)).toEqual({
+      width: 268.8,
+      height: 64,
     });
-    expect(computeFormulaSize(fakeSvg, false, 0)).toEqual(
-      computeFormulaSize(fakeSvg, false, 16),
+    expect(computeFormulaSize(fakeSvg, true, 0)).toEqual(
+      computeFormulaSize(fakeSvg, true, 16),
     );
   });
 
