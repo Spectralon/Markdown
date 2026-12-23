@@ -102,6 +102,16 @@ const INITIAL_NUM_TO_RENDER = 10;
 const MAX_TO_RENDER_PER_BATCH = 5;
 const WINDOW_SIZE = 9;
 
+// RN invariant (reproduced on-device, logcat 2026-12-23): "Components based on
+// VirtualizedList must be wrapped with Animated.createAnimatedComponent to
+// support native onScroll events with useNativeDriver". The pre-virtualization
+// Animated.ScrollView accepted the native-driver Animated.event below as-is;
+// FlatList/VirtualizedList does NOT — without this wrapper every document open
+// crashed with an Invariant Violation. createAnimatedComponent forwards the ref
+// to the underlying FlatList, so flatListRef/scrollToIndex/scrollToOffset keep
+// working unchanged.
+const AnimatedFlatList = Animated.createAnimatedComponent(FlatList) as any;
+
 interface MarkdownViewerProps {
   content: string;
 }
@@ -419,12 +429,12 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
           vertical conflict), at identity it's back on and the pan is disabled
           so document scrolling is never competing. */}
       <ZoomableView onZoomedChange={handleZoomedChange}>
-        <FlatList
+        <AnimatedFlatList
           ref={flatListRef}
           testID="markdown-viewer"
           style={{ flex: 1, backgroundColor: colors.background }}
           data={segments}
-          keyExtractor={(_item, index) => String(index)}
+          keyExtractor={(_item: string, index: number) => String(index)}
           renderItem={renderItem}
           contentContainerStyle={{ paddingBottom: 32 }}
           onScroll={onScroll}

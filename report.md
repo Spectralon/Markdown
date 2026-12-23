@@ -75,6 +75,20 @@
   `.tmp-init-localrepo.gradle` (init script adding it as first repository).
 - Leftover: empty `.tmp-java-tmp\hsperfdata_USER` dir cannot be deleted (same machine-level denial);
   harmless.
+- **FlatList + native-driver onScroll invariant (crash on every document open, fixed
+  2026-12-23, commit after `3d62eab`)**: RN throws `Invariant Violation: Components based on
+  VirtualizedList must be wrapped with Animated.createAnimatedComponent to support native onScroll
+  events with useNativeDriver`. The pre-virtualization `Animated.ScrollView` accepted the
+  `Animated.event(..., {useNativeDriver: true})` scroll wiring as-is; the virtualized `FlatList`
+  does NOT — every document open crashed at mount. Fix: `Animated.createAnimatedComponent(FlatList)`
+  (forwards the ref, so `flatListRef`/`scrollToIndex`/`scrollToOffset` keep working). Reproduced and
+  verified on the connected emulator: release APK is NOT debuggable (`run-as` denied) — build
+  `assembleStandardDebug`, `run-as ru.specter.markdown mkdir -p files` + `cp` the test doc into
+  `/data/data/<pkg>/files/`, then `am start -n ru.specter.markdown/.MainActivity -a
+  android.intent.action.VIEW -d file:///data/data/<pkg>/files/<doc>.md`; the invariant lands in
+  `logcat` as `E/ReactNativeJS` with the full component stack. Screenshots: `adb shell screencap -p`
+  + `adb pull` (PowerShell `>` redirection corrupts the PNG binary). Cyrillic host paths break
+  `adb push` from pwsh 5.1 — copy to an ASCII temp name first (or run via pwsh 7).
 - **KaTeX has NO SVG output** (LaTeX feature, established 2026-12-21): katex's `output` option only
   accepts `"html" | "mathml" | "htmlAndMathml"` (its own type defs + katex.org/docs/options.html);
   `output:'svg'` silently falls back to HTML (verified by runtime probe on 0.19.1). KaTeX's internal
