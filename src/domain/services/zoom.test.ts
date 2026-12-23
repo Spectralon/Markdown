@@ -3,9 +3,10 @@
  *
  * Coordinate model under test (see `zoom.ts`): the zoomable canvas maps a
  * content point `q` to the screen as `screen = scale * q + translate` (scale
- * around the top-left, translate in screen px — the component pins
- * `transformOrigin: "left top"` so RN renders exactly this). Gesture focal
- * points arrive in the same screen space.
+ * around the top-left, translate in screen px — the component renders this
+ * origin-independently via an outer translate around an inner center-origin
+ * scale, compensated by `compensateForCenterOrigin`). Gesture focal points
+ * arrive in the same screen space.
  */
 import { describe, it, expect } from "@jest/globals";
 import {
@@ -15,7 +16,6 @@ import {
   focalZoomUpdate,
   resetTransform,
   uncompensateForCenterOrigin,
-  ZOOM_DEFAULT_EDGE_MARGIN,
   ZOOM_MAX_SCALE,
   ZOOM_MIN_SCALE,
 } from "@/domain";
@@ -146,16 +146,20 @@ describe("focalZoomUpdate", () => {
 describe("boundedTranslate", () => {
   const W = 400;
   const H = 800;
-  const MARGIN = 50;
 
-  it("leaves the zoomed-out identity untouched", () => {
-    expect(boundedTranslate(0, 0, 1, W, H, MARGIN)).toEqual({ x: 0, y: 0 });
+  it("pins the canvas to the origin at identity on BOTH axes", () => {
+    // The coverage range collapses to [0, 0] at k = 1. Device bug
+    // (user screenshots 2026-12-23): the old margin-based vertical bound
+    // allowed a ±(V - margin) shift at identity, so a zoom round-trip could
+    // leave ty ≠ 0 — the page stayed clipped at the "zoom boundary".
+    expect(boundedTranslate(0, 0, 1, W, H)).toEqual({ x: 0, y: 0 });
+    expect(boundedTranslate(50, -50, 1, W, H)).toEqual({ x: 0, y: 0 });
+    expect(boundedTranslate(10000, -10000, 1, W, H)).toEqual({ x: 0, y: 0 });
   });
 
   it("keeps any in-range translate untouched", () => {
-    // k=2: allowed x range is [-(k-1)W, 0] = [-400, 0] (coverage clamp);
-    // allowed y range is [MARGIN - kH, H - MARGIN] = [-1550, 750].
-    expect(boundedTranslate(-100, -200, 2, W, H, MARGIN)).toEqual({
+    // k=2: allowed range per axis is [-(k-1)V, 0] → x: [-400, 0], y: [-800, 0].
+    expect(boundedTranslate(-100, -200, 2, W, H)).toEqual({
       x: -100,
       y: -200,
     });
@@ -169,9 +173,9 @@ describe("boundedTranslate", () => {
       const lo = -(k - 1) * W;
       const hi = 0;
       // Over-pan right → left edge of content pinned to viewport left (tx 0).
-      expect(boundedTranslate(10000, 0, k, W, H, MARGIN).x).toBeCloseTo(hi);
+      expect(boundedTranslate(10000, 0, k, W, H).x).toBeCloseTo(hi);
       // Over-pan left → right edge of content pinned to viewport right.
-      expect(boundedTranslate(-10000, 0, k, W, H, MARGIN).x).toBeCloseTo(lo);
+      expect(boundedTranslate(-10000, 0, k, W, H).x).toBeCloseTo(lo);
       // Coverage property at both clamped edges: content [tx, tx + k*W]
       // covers the viewport [0, W].
       for (const tx of [lo, hi]) {
@@ -181,69 +185,61 @@ describe("boundedTranslate", () => {
     }
   });
 
-  it("HORIZONTAL: forces tx = 0 at identity regardless of input", () => {
-    // The coverage range collapses to [0, 0] at k = 1.
-    expect(boundedTranslate(50, 0, 1, W, H, MARGIN).x).toBe(0);
-    expect(boundedTranslate(-50, 0, 1, W, H, MARGIN).x).toBe(0);
-    expect(boundedTranslate(10000, 0, 1, W, H, MARGIN).x).toBe(0);
+  it("VERTICAL: coverage clamp — no gap at top/bottom, forced 0 at identity", () => {
+    // Same invariant as horizontal: the scaled canvas box (height k*H — the
+    // FlatList VIEWPORT box, not the document height) must always cover
+    // [0, H]; the old margin bound was conceptually wrong here (see zoom.ts).
+    for (const k of [1.5, 2, 4]) {
+      const lo = -(k - 1) * H;
+      // Over-pan down → content top edge pinned to viewport top (ty 0).
+      expect(boundedTranslate(0, 10000, k, W, H).y).toBeCloseTo(0);
+      // Over-pan up → content bottom edge pinned to viewport bottom.
+      expect(boundedTranslate(0, -10000, k, W, H).y).toBeCloseTo(lo);
+      for (const ty of [lo, 0]) {
+        expect(ty).toBeLessThanOrEqual(0);
+        expect(ty + k * H).toBeGreaterThanOrEqual(H);
+      }
+    }
+    // The coverage range widens with the zoom scale.
+    expect(boundedTranslate(0, -10000, 2, W, H).y).toBeCloseTo(-H);
+    expect(boundedTranslate(0, -10000, 4, W, H).y).toBeCloseTo(-3 * H);
   });
 
-  it("HORIZONTAL: the coverage range widens with the zoom scale", () => {
-    expect(boundedTranslate(-10000, 0, 2, W, H, MARGIN).x).toBeCloseTo(-1 * W);
-    expect(boundedTranslate(-10000, 0, 3, W, H, MARGIN).x).toBeCloseTo(-2 * W);
-    expect(boundedTranslate(-10000, 0, 4, W, H, MARGIN).x).toBeCloseTo(-3 * W);
-  });
-
-  it("VERTICAL: keeps the margin-strip behavior unchanged", () => {
-    // Over-pan down → content top edge pinned to H - MARGIN (bottom strip).
-    expect(boundedTranslate(0, 10000, 1, W, H, MARGIN).y).toBeCloseTo(
-      H - MARGIN,
+  it("round-trip: zooming back to 1 lands exactly at the origin", () => {
+    // focalZoomUpdate returns toward the pinch-BEGIN base (not the origin),
+    // so the CLAMP is what guarantees the origin once k reaches 1 — this is
+    // the exact path of the user's "zoom there and back" repro.
+    const zoomed = focalZoomUpdate(
+      { scale: 1, tx: 0, ty: 0 },
+      { x: 200, y: 400 },
+      2.5,
     );
-    // Over-pan up → content bottom edge pinned to MARGIN (top strip).
-    expect(boundedTranslate(0, -10000, 1, W, H, MARGIN).y).toBeCloseTo(
-      MARGIN - 1 * H,
-    );
-    // k=2 widens the vertical range.
-    expect(boundedTranslate(0, -10000, 2, W, H, MARGIN).y).toBeCloseTo(
-      MARGIN - 2 * H,
-    );
-  });
-
-  it("honours a custom margin (vertical axis only)", () => {
-    const result = boundedTranslate(0, 10000, 1, W, H, 100);
-    expect(result.y).toBeCloseTo(H - 100);
-    // The margin never affects the horizontal axis.
-    expect(boundedTranslate(10000, 0, 2, W, H, 100).x).toBe(0);
-  });
-
-  it("defaults the margin to ZOOM_DEFAULT_EDGE_MARGIN", () => {
-    const withDefault = boundedTranslate(0, 10000, 1, W, H);
-    const explicit = boundedTranslate(
-      0,
-      10000,
-      1,
+    const panned = boundedTranslate(
+      zoomed.tx - 120,
+      zoomed.ty - 300,
+      2.5,
       W,
       H,
-      ZOOM_DEFAULT_EDGE_MARGIN,
     );
-    expect(withDefault).toEqual(explicit);
-    expect(withDefault.y).toBeCloseTo(H - ZOOM_DEFAULT_EDGE_MARGIN);
+    const back = focalZoomUpdate(
+      { scale: 2.5, tx: panned.x, ty: panned.y },
+      { x: 200, y: 400 },
+      1,
+    );
+    const settled = boundedTranslate(back.tx, back.ty, 1, W, H);
+    expect(settled).toEqual({ x: 0, y: 0 });
   });
 
   it("degenerates to identity for a zero viewport", () => {
-    // lo = MARGIN, hi = -MARGIN → inverted range → midpoint 0.
-    expect(boundedTranslate(10, 20, 2, 0, 0, MARGIN)).toEqual({ x: 0, y: 0 });
+    // lo = 0, hi = 0 at any k for a zero viewport... inverted-range guard:
+    expect(boundedTranslate(10, 20, 2, 0, 0)).toEqual({ x: 0, y: 0 });
   });
 
   it("falls back to identity for non-finite inputs", () => {
+    expect(boundedTranslate(Number.NaN, 0, 1, W, H)).toEqual({ x: 0, y: 0 });
+    expect(boundedTranslate(0, 0, Number.NaN, W, H)).toEqual({ x: 0, y: 0 });
     expect(
-      boundedTranslate(Number.NaN, 0, 1, W, H, MARGIN),
-    ).toEqual({ x: 0, y: 0 });
-    expect(
-      boundedTranslate(0, 0, Number.NaN, W, H, MARGIN),
-    ).toEqual({ x: 0, y: 0 });
-    expect(
-      boundedTranslate(0, 0, 1, Number.POSITIVE_INFINITY, H, MARGIN),
+      boundedTranslate(0, 0, 1, Number.POSITIVE_INFINITY, H),
     ).toEqual({ x: 0, y: 0 });
   });
 });

@@ -255,8 +255,8 @@ export default function ZoomableView({
         { x: pinchBase.cx, y: pinchBase.cy },
         nextScale,
       );
-      // Compose with the live pan translation, then bound (horizontal
-      // coverage clamp + vertical margin bound).
+      // Compose with the live pan translation, then bound (coverage clamp on
+      // BOTH axes — identity pins the canvas to the origin).
       const composed = boundedTranslate(
         next.tx + panDelta.x,
         next.ty + panDelta.y,

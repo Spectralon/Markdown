@@ -89,6 +89,17 @@
   `logcat` as `E/ReactNativeJS` with the full component stack. Screenshots: `adb shell screencap -p`
   + `adb pull` (PowerShell `>` redirection corrupts the PNG binary). Cyrillic host paths break
   `adb push` from pwsh 5.1 — copy to an ASCII temp name first (or run via pwsh 7).
+- **Zoom round-trip left the page clipped at the "zoom boundary" (user screenshots
+  2026-12-23, fixed the same day)**: the vertical axis of `boundedTranslate` kept a
+  MARGIN-based bound `[margin − k·V, V − margin]` which at k = 1 still allowed a ±(V − margin)
+  shift — so pinch-in → pan → pinch-out back to 1× left ty ≠ 0: the document stayed offset/clipped,
+  one-finger scrolling moved content inside the leftover window, and only a two-finger pan (which at
+  identity was clamped to that same wide range) could rescue it. Root insight: what the zoom scales is
+  the FlatList VIEWPORT box (document height scrolls inside it), NOT the document height — the
+  "keep a margin strip of content visible" premise never applied. Fix: coverage clamp `t ∈
+  [−(k−1)·V, 0]` on BOTH axes (collapses to [0,0] at identity → origin always pinned);
+  `ZOOM_DEFAULT_EDGE_MARGIN` removed. Regression test: "round-trip: zooming back to 1 lands exactly
+  at the origin" in zoom.test.ts.
 - **KaTeX has NO SVG output** (LaTeX feature, established 2026-12-21): katex's `output` option only
   accepts `"html" | "mathml" | "htmlAndMathml"` (its own type defs + katex.org/docs/options.html);
   `output:'svg'` silently falls back to HTML (verified by runtime probe on 0.19.1). KaTeX's internal

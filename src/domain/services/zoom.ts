@@ -25,15 +25,6 @@
 export const ZOOM_MIN_SCALE = 1;
 /** Maximum allowed zoom scale. */
 export const ZOOM_MAX_SCALE = 4;
-/**
- * Default "at least this many px of content stay visible" edge margin used by
- * {@link boundedTranslate} on the VERTICAL axis. Chosen so a zoomed canvas
- * can never be flung fully off-screen (the content always keeps a grabbable
- * strip) while remaining small enough to feel like free panning on every
- * realistic viewport. The HORIZONTAL axis has no margin bound — it uses the
- * coverage clamp instead (see {@link boundedTranslate}).
- */
-export const ZOOM_DEFAULT_EDGE_MARGIN = 48;
 
 /** A scale + 2-D translate — the viewer canvas transform. */
 export interface ZoomTransform {
@@ -96,27 +87,29 @@ export function focalZoomUpdate(
 }
 
 /**
- * Bound a translate of the zoomable canvas.
+ * Bound a translate of the zoomable canvas with the COVERAGE clamp on BOTH
+ * axes: when zoomed, the scaled canvas (`k*V` per axis) must ALWAYS cover the
+ * viewport `[0, V]` — no gap may ever open at any edge — and at identity the
+ * range collapses to `[0, 0]`, pinning the canvas to the origin:
  *
- * HORIZONTAL (coverage clamp — device-tested fix): when zoomed the scaled
- * canvas (width `k*W`) must ALWAYS cover the viewport `[0, W]` — no gap may
- * ever open at the left or right edge. That is exactly
+ *     t in [-(k - 1) * V, 0]   per axis
  *
- *     tx in [-(k - 1) * W, 0]
- *
- * which collapses to `[0, 0]` at k = 1, forcing tx = 0 at identity. (The old
- * margin-based horizontal bound `tx <= W - margin` allowed a margin-sized gap
- * at one edge — the "document escapes the left/right edge" bug.)
- *
- * VERTICAL (margin bound — unchanged): at least `margin` px of content must
- * remain visible. The scaled content spans `[t, t + k*V]` while the viewport
- * is `[0, V]`; requiring overlap >= `margin` (and `k >= 1`) yields
- *
- *     ty in [margin - k*V,  V - margin]
+ * Device history: the horizontal axis got the coverage clamp first (the old
+ * margin-based bound `tx <= W - margin` let the document escape the left/right
+ * edge). The vertical axis KEPT a margin-based bound `[margin - k*V,
+ * V - margin]` — which at k = 1 still allowed a ±(V - margin) shift, so a zoom
+ * round-trip (pinch in, pinch out to 1x) could leave ty ≠ 0: the page stayed
+ * clipped/offset at the "zoom boundary", one-finger scrolling moved content
+ * inside the leftover window, and only a two-finger pan could put the document
+ * back (user report + screenshots, 2026-12-23). The margin bound was also
+ * conceptually wrong for this architecture: what gets scaled is the FlatList
+ * VIEWPORT box (the document height scrolls inside it), not the document
+ * height — so "keep a margin strip of content visible" never applied; vertical
+ * coverage of the scaled box is the correct invariant.
  *
  * Defensiveness: any non-finite input returns {0, 0}; a degenerate (inverted)
- * range — possible only when `margin` is huge or the viewport is 0 — returns
- * its midpoint (which is 0 for a zero viewport).
+ * range — only possible for a zero/negative viewport — returns its midpoint
+ * (which is 0 for a zero viewport).
  */
 export function boundedTranslate(
   tx: number,
@@ -124,42 +117,33 @@ export function boundedTranslate(
   scale: number,
   viewportW: number,
   viewportH: number,
-  margin: number = ZOOM_DEFAULT_EDGE_MARGIN,
 ): ZoomPoint {
   const allFinite =
     Number.isFinite(tx) &&
     Number.isFinite(ty) &&
     Number.isFinite(scale) &&
     Number.isFinite(viewportW) &&
-    Number.isFinite(viewportH) &&
-    Number.isFinite(margin);
+    Number.isFinite(viewportH);
   if (!allFinite) return { x: 0, y: 0 };
   const k = clampScale(scale);
   return {
-    x: boundHorizontal(tx, k, viewportW),
-    y: boundAxis(ty, k, viewportH, margin),
+    x: boundCoverage(tx, k, viewportW),
+    y: boundCoverage(ty, k, viewportH),
   };
 }
 
 /**
- * Clamp one axis of the translate into the horizontal coverage range
- * `[-(k - 1)*V, 0]` (see {@link boundedTranslate}).
+ * Clamp one axis of the translate into the coverage range `[-(k - 1)*V, 0]`
+ * (see {@link boundedTranslate}). Collapses to `[0, 0]` at k = 1, so identity
+ * always pins the canvas to the origin on BOTH axes.
  */
-function boundHorizontal(t: number, k: number, viewport: number): number {
+function boundCoverage(t: number, k: number, viewport: number): number {
   const lo = -(k - 1) * viewport;
   const hi = 0;
   if (lo > hi) return (lo + hi) / 2;
   // `=== 0 ? 0` normalizes -0 (which -(1-1)*V produces at k = 1) to +0.
   const clamped = Math.min(hi, Math.max(lo, t));
   return clamped === 0 ? 0 : clamped;
-}
-
-/** Clamp one axis of the translate into `[margin - k*V, V - margin]`. */
-function boundAxis(t: number, k: number, viewport: number, margin: number): number {
-  const lo = margin - k * viewport;
-  const hi = viewport - margin;
-  if (lo > hi) return (lo + hi) / 2;
-  return Math.min(hi, Math.max(lo, t));
 }
 
 /**

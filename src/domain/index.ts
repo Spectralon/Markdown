@@ -70,7 +70,6 @@ export {
   uncompensateForCenterOrigin,
   ZOOM_MIN_SCALE,
   ZOOM_MAX_SCALE,
-  ZOOM_DEFAULT_EDGE_MARGIN,
 } from "./services/zoom";
 export type { ZoomTransform, ZoomPoint } from "./services/zoom";
 

@@ -284,23 +284,27 @@ zoomable canvas.
 | Gesture                        | Action                                                                                                                                  |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Pinch (2 fingers)              | Focal zoom around the pinch centroid — the content point under the centroid stays fixed. Scale clamped to **[1, 4]**.                     |
-| Two-finger pan (not zoomed)    | Move the canvas; bounded (vertical margin bound). At identity a one-finger drag never activates it, so document scrolling is untouched.   |
+| Two-finger pan (not zoomed)    | Move the canvas; bounded (coverage clamp — at identity the clamp forces the canvas to the origin, so a stray two-finger drag can never offset it). A one-finger drag never activates it, so document scrolling is untouched.   |
 | One-finger pan (while zoomed)  | Move the zoomed canvas in ALL directions. The document list's `scrollEnabled` is false meanwhile (toggled at zoom transitions only), so there is no vertical conflict; at identity the pan is disabled and can never compete with scrolling. |
 | Double-tap                     | Animate back to identity (scale 1, translate 0) and re-enable scrolling immediately.                                                      |
 | One finger (not zoomed)        | **Unchanged** — normal document scrolling (zero gesture conflicts by design).                                                            |
 
-**Horizontal coverage guarantee**: when zoomed, the canvas always covers the
-viewport horizontally — the translate is clamped to
-`tx ∈ [−(k−1)·W, 0]` (forced `0` at identity), so no gap can ever open at the
-left/right edge (the "document escapes the edge" device bug). The vertical axis
-keeps the margin bound (≥ 48 px strip visible).
+**Coverage guarantee (both axes)**: when zoomed, the canvas always covers the
+viewport — the translate is clamped per axis to `t ∈ [−(k−1)·V, 0]` (forced
+`0` at identity on BOTH axes), so no gap can ever open at any edge (the
+"document escapes the edge" device bug), and a zoom round-trip (pinch in, pinch
+out to 1×) always lands exactly at the origin (the "page clipped at the zoom
+boundary" device bug — the old margin-based vertical bound allowed a ±(V−48 px)
+shift at identity). Note what gets scaled is the FlatList VIEWPORT box (the
+document height scrolls inside it), not the document height — so vertical
+coverage of the scaled box is the correct invariant.
 
 **How it works**: the pure zoom math lives in
 [`zoom.ts`](src/domain/services/zoom.ts) (unit-tested in
 [`zoom.test.ts`](src/domain/services/zoom.test.ts)): `clampScale` ([1, 4]),
 `focalZoomUpdate` (`t₁ = c − (c − t₀)·(k₁/k₀)` — keeps the content point under
-the centroid fixed), `boundedTranslate` (horizontal coverage clamp + vertical
-margin bound), `compensateForCenterOrigin`/`uncompensateForCenterOrigin`
+the centroid fixed), `boundedTranslate` (coverage clamp on BOTH axes, identity
+forced to the origin), `compensateForCenterOrigin`/`uncompensateForCenterOrigin`
 (origin-compensation round-trip) and `resetTransform`. The component captures
 base values at gesture begin (pinch: scale/translate + centroid; pan:
 translate) so updates are incremental and drift-free, and composes
